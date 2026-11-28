@@ -359,6 +359,17 @@ class IsolationEvaluatorTest {
         )
         assertEquals(null, com.example.engine.RelayEngine.decodeCheckpointPrompt("Continue with next batch"))
     }
+
+    @Test
+    fun workspaceUrlPolicy_persistsOnlySafeExternalHttpsUrls() {
+        assertTrue(com.example.data.local.WorkspaceUrlPolicy.shouldPersistUrl("https://gemini.google.com/app"))
+        assertTrue(com.example.data.local.WorkspaceUrlPolicy.shouldPersistUrl("https://claude.ai/chat/123"))
+        assertFalse(com.example.data.local.WorkspaceUrlPolicy.shouldPersistUrl("https://appassets.androidplatform.net/launchpad/browser1.html"))
+        assertFalse(com.example.data.local.WorkspaceUrlPolicy.shouldPersistUrl("http://example.com"))
+        assertFalse(com.example.data.local.WorkspaceUrlPolicy.shouldPersistUrl("about:blank"))
+        assertFalse(com.example.data.local.WorkspaceUrlPolicy.shouldPersistUrl(null))
+    }
 }
+
 
 

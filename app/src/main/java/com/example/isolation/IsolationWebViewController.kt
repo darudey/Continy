@@ -1,9 +1,12 @@
 package com.example.isolation
 
 import android.annotation.SuppressLint
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.MutableContextWrapper
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
@@ -44,7 +47,9 @@ data class BrowserControlState(
     val lastNetworkError: String? = null,
     val canGoBack: Boolean = false,
     val canGoForward: Boolean = false,
-    val isLoading: Boolean = false
+    val isLoading: Boolean = false,
+    val rendererCrashedCount: Int = 0,
+    val rendererNeedsManualRecovery: Boolean = false
 )
 
 /**
@@ -56,12 +61,17 @@ data class BrowserControlState(
 class IsolationWebViewController(
     private val appContext: Context,
     private val onControllerLog: (String) -> Unit = {},
-    private val onPageDiagnosticEvent: (ProfileId, String, String, String?) -> Unit = { _, _, _, _ -> }
+    private val onPageDiagnosticEvent: (ProfileId, String, String, String?) -> Unit = { _, _, _, _ -> },
+    private val onRendererGone: (ProfileId, Boolean) -> Unit = { _, _ -> },
+    private val onPageUrlVisited: (ProfileId, String) -> Unit = { _, _ -> }
 ) {
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val webViews = mutableMapOf<ProfileId, WebView>()
     private val contextWrappers = mutableMapOf<ProfileId, MutableContextWrapper>()
     private val rendererRecoveryCounts = mutableMapOf<ProfileId, Int>()
+    private val pendingRecoveryUrls = mutableMapOf<ProfileId, String>()
+    private val activePopupCleanups = mutableListOf<Pair<WebView, Runnable>>()
 
     private val assetLoader = WebViewAssetLoader.Builder()
         .setDomain("appassets.androidplatform.net")
@@ -263,6 +273,23 @@ class IsolationWebViewController(
                 val popupBridge = WebView(parentWebView.context).apply {
                     setLayerType(View.LAYER_TYPE_SOFTWARE, null)
                 }
+                var destroyed = false
+                lateinit var cleanupRunnable: Runnable
+                fun destroyPopupSafely() {
+                    if (destroyed) return
+                    destroyed = true
+                    mainHandler.removeCallbacks(cleanupRunnable)
+                    activePopupCleanups.removeAll { it.first === popupBridge }
+                    popupBridge.webViewClient = WebViewClient()
+                    runCatching { popupBridge.destroy() }
+                }
+                cleanupRunnable = Runnable {
+                    onControllerLog("Popup timeout cleanup inside [${id.profileName}]")
+                    destroyPopupSafely()
+                }
+                activePopupCleanups.add(popupBridge to cleanupRunnable)
+                mainHandler.postDelayed(cleanupRunnable, POPUP_CLEANUP_TIMEOUT_MS)
+
                 popupBridge.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         popupView: WebView?,
@@ -273,8 +300,7 @@ class IsolationWebViewController(
                             onControllerLog("Popup redirected inside [${id.profileName}]: $target")
                             parentWebView.loadUrl(target)
                         }
-                        popupView?.webViewClient = WebViewClient()
-                        runCatching { popupView?.destroy() }
+                        destroyPopupSafely()
                         return true
                     }
                 }
@@ -326,16 +352,21 @@ class IsolationWebViewController(
             override fun onPageFinished(view: WebView?, url: String?) {
                 val finishedUrl = url.orEmpty()
                 val title = view?.title.orEmpty()
+                if (finishedUrl.startsWith("https://") && !finishedUrl.contains("appassets.androidplatform.net")) {
+                    rendererRecoveryCounts[id] = 0
+                }
                 updateState(id) {
                     it.copy(
                         currentUrl = finishedUrl,
                         pageTitle = title,
                         isLoading = false,
+                        rendererNeedsManualRecovery = false,
                         canGoBack = view?.canGoBack() == true,
                         canGoForward = view?.canGoForward() == true
                     )
                 }
                 if (finishedUrl.startsWith("https://") && !finishedUrl.contains("appassets.androidplatform.net")) {
+                    onPageUrlVisited(id, finishedUrl)
                     onPageDiagnosticEvent(id, finishedUrl, title, null)
                 }
             }
@@ -366,7 +397,7 @@ class IsolationWebViewController(
                     val code = error?.errorCode ?: -1
                     val reqUrl = request.url?.toString().orEmpty()
                     val msg = "Network error $code ($desc) at $reqUrl"
-                    updateState(id) { it.copy(lastNetworkError = msg) }
+                    updateState(id) { it.copy(lastNetworkError = msg, isLoading = false) }
                     onControllerLog("NET ERROR [${id.profileName}]: $msg")
                     onPageDiagnosticEvent(id, reqUrl, view?.title.orEmpty(), msg)
                 }
@@ -386,8 +417,12 @@ class IsolationWebViewController(
                 } else {
                     -1
                 }
+                val lastUrl = _browserStates.value[id]?.currentUrl.orEmpty()
+                if (lastUrl.startsWith("https://")) {
+                    pendingRecoveryUrls[id] = lastUrl
+                }
                 onControllerLog(
-                    "RENDERER GONE [${id.profileName}]: didCrash=$didCrash, priority=$priority — recovering cleanly"
+                    "RENDERER GONE [${id.profileName}]: didCrash=$didCrash, priority=$priority, lastUrl=$lastUrl"
                 )
                 if (webViews[id] === view) {
                     webViews.remove(id)
@@ -398,18 +433,98 @@ class IsolationWebViewController(
                     runCatching { deadView.destroy() }
                 }
                 val attempts = rendererRecoveryCounts[id] ?: 0
-                if (attempts < 3) {
+                val autoRecovering = attempts < MAX_AUTO_RENDERER_RECOVERIES
+                if (autoRecovering) {
                     rendererRecoveryCounts[id] = attempts + 1
+                    updateState(id) {
+                        it.copy(
+                            isLoading = false,
+                            rendererCrashedCount = attempts + 1,
+                            rendererNeedsManualRecovery = false
+                        )
+                    }
                     _recreationGenerations.update { map ->
                         map + (id to ((map[id] ?: 0) + 1))
                     }
+                } else {
+                    updateState(id) {
+                        it.copy(
+                            isLoading = false,
+                            rendererCrashedCount = attempts + 1,
+                            rendererNeedsManualRecovery = true
+                        )
+                    }
                 }
+                onRendererGone(id, autoRecovering)
                 // Always return true so Chromium does not crash the host app process
                 return true
             }
         }
 
         return webView
+    }
+
+    fun consumeInitialOrRecoveryUrl(id: ProfileId, fallbackUrl: String): String {
+        return pendingRecoveryUrls.remove(id)?.takeIf { it.startsWith("https://") } ?: fallbackUrl
+    }
+
+    fun manualRecoverRenderer(id: ProfileId) {
+        val lastUrl = _browserStates.value[id]?.currentUrl.orEmpty()
+        if (lastUrl.startsWith("https://")) {
+            pendingRecoveryUrls[id] = lastUrl
+        }
+        rendererRecoveryCounts[id] = 0
+        updateState(id) {
+            it.copy(
+                rendererNeedsManualRecovery = false,
+                lastHttpError = null,
+                lastNetworkError = null
+            )
+        }
+        _recreationGenerations.update { map ->
+            map + (id to ((map[id] ?: 0) + 1))
+        }
+    }
+
+    fun clearPageError(id: ProfileId) {
+        updateState(id) { it.copy(lastHttpError = null, lastNetworkError = null) }
+    }
+
+    fun flushAllProfileCookiesSync() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        ProfileId.entries.forEach { id ->
+            runCatching {
+                ProfileStore.getInstance().getOrCreateProfile(id.profileName).cookieManager.flush()
+            }
+        }
+    }
+
+    fun onHostPause(keepActiveForTasker: Boolean) {
+        flushAllProfileCookiesSync()
+        if (!keepActiveForTasker) {
+            webViews.values.forEach { wv ->
+                runCatching { wv.onPause() }
+            }
+        }
+    }
+
+    fun onHostResume() {
+        webViews.values.forEach { wv ->
+            runCatching { wv.onResume() }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    fun onTrimMemory(level: Int) {
+        flushAllProfileCookiesSync()
+        val isPressure = level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        if (isPressure) {
+            onControllerLog("Memory trim level=$level — clearing RAM WebView cache (preserving disk/sessions)")
+            webViews.values.forEach { wv ->
+                runCatching { wv.clearCache(false) }
+            }
+        }
     }
 
     fun loadTestPage(id: ProfileId) {
@@ -755,6 +870,13 @@ class IsolationWebViewController(
     }
 
     fun destroyAll() {
+        flushAllProfileCookiesSync()
+        activePopupCleanups.toList().forEach { (popup, runnable) ->
+            mainHandler.removeCallbacks(runnable)
+            popup.webViewClient = WebViewClient()
+            runCatching { popup.destroy() }
+        }
+        activePopupCleanups.clear()
         ProfileId.entries.forEach { id ->
             webViews.remove(id)?.let { wv ->
                 (wv.parent as? ViewGroup)?.removeView(wv)
@@ -762,5 +884,10 @@ class IsolationWebViewController(
             }
             contextWrappers.remove(id)
         }
+    }
+
+    companion object {
+        private const val MAX_AUTO_RENDERER_RECOVERIES = 3
+        private const val POPUP_CLEANUP_TIMEOUT_MS = 15_000L
     }
 }

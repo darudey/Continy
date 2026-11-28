@@ -1,5 +1,14 @@
 package com.example.ui.workspace
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -38,9 +47,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -84,6 +96,16 @@ fun TaskerDockPanel(
     onStop: () -> Unit
 ) {
     val isRelay = tasker.mode == TaskerMode.AUTO_RELAY
+    val pulseTransition = rememberInfiniteTransition(label = "taskerPulse")
+    val livePulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 800),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "taskerLivePulseAlpha"
+    )
     val (badgeBg, badgeFg) = when (tasker.runStatus) {
         TaskRunStatus.RUNNING -> AmberContainer to AmberSignal
         TaskRunStatus.WAITING_FOR_USER -> AmberContainer to AmberSignal
@@ -132,15 +154,29 @@ fun TaskerDockPanel(
             border = BorderStroke(
                 1.dp,
                 when {
-                    tasker.isRunning && isRelay -> TealCyan.copy(alpha = 0.7f)
-                    tasker.isRunning -> AmberSignal.copy(alpha = 0.65f)
+                    tasker.isRunning && isRelay -> TealCyan.copy(alpha = 0.72f)
+                    tasker.isRunning -> AmberSignal.copy(alpha = 0.68f)
                     else -> OutlineDark
                 }
             ),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(
+                                when {
+                                    tasker.isRunning && isRelay -> TealCyan.copy(alpha = 0.12f)
+                                    tasker.isRunning -> AmberSignal.copy(alpha = 0.12f)
+                                    else -> Color.Transparent
+                                },
+                                Color.Transparent
+                            )
+                        )
+                    )
+                    .padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
@@ -152,13 +188,27 @@ fun TaskerDockPanel(
                         shape = RoundedCornerShape(999.dp),
                         color = badgeBg
                     ) {
-                        Text(
-                            text = "${tasker.runStatus.name.replace('_', ' ')} • ${tasker.generationStatus.displayText}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = badgeFg,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
+                        ) {
+                            if (tasker.isRunning) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(badgeFg)
+                                        .alpha(livePulseAlpha)
+                                )
+                            }
+                            Text(
+                                text = "${tasker.runStatus.name.replace('_', ' ')} • ${tasker.generationStatus.displayText}",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = badgeFg
+                            )
+                        }
                     }
                     Text(
                         text = if (isRelay) "Turns: ${tasker.batchesSent} / ${tasker.maxBatches}"
@@ -172,7 +222,8 @@ fun TaskerDockPanel(
                 if (isRelay) {
                     RelayPipelineBar(
                         activeSpeaker = tasker.relayActiveSpeaker,
-                        isRunning = tasker.isRunning
+                        isRunning = tasker.isRunning,
+                        pulseAlpha = livePulseAlpha
                     )
                 }
 
@@ -269,119 +320,130 @@ fun TaskerDockPanel(
             }
         }
 
-        if (isRelay) {
-            // Quick Relay Workflow Templates
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+        AnimatedContent(
+            targetState = isRelay,
+            transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+            label = "taskerModeForm"
+        ) { relayMode ->
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                RelayWorkflowTemplate.entries.forEach { template ->
-                    val selected = tasker.selectedRelayTemplate == template
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selected) TealCyan.copy(alpha = 0.2f) else SurfaceContainer,
-                        border = BorderStroke(1.dp, if (selected) TealCyan else OutlineDark),
+                if (relayMode) {
+                    // Quick Relay Workflow Templates
+                    Row(
                         modifier = Modifier
-                            .clickable(enabled = !tasker.isRunning) { onApplyRelayTemplate(template) }
-                            .testTag("relay_template_${template.name.lowercase()}")
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = template.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (selected) TealCyan else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                        )
+                        RelayWorkflowTemplate.entries.forEach { template ->
+                            val selected = tasker.selectedRelayTemplate == template
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) TealCyan.copy(alpha = 0.2f) else SurfaceContainer,
+                                border = BorderStroke(1.dp, if (selected) TealCyan else OutlineDark),
+                                modifier = Modifier
+                                    .clickable(enabled = !tasker.isRunning) { onApplyRelayTemplate(template) }
+                                    .testTag("relay_template_${template.name.lowercase()}")
+                            ) {
+                                Text(
+                                    text = template.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) TealCyan else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
+
+                    // Directional Relay Instructions
+                    OutlinedTextField(
+                        value = tasker.relayPrefixAToB,
+                        onValueChange = onRelayPrefixAToBChange,
+                        enabled = !tasker.isRunning,
+                        label = {
+                            Text(
+                                text = "Browser 1 → Browser 2 Instruction (optional)",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = "Leave blank to forward raw reply from Browser 1",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        minLines = 1,
+                        maxLines = 2,
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = SurfaceContainerLowest,
+                            unfocusedContainerColor = SurfaceContainerLowest,
+                            focusedBorderColor = ElectricCobalt,
+                            unfocusedBorderColor = OutlineDark
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("relay_prefix_a_to_b_input")
+                    )
+
+                    OutlinedTextField(
+                        value = tasker.relayPrefixBToA,
+                        onValueChange = onRelayPrefixBToAChange,
+                        enabled = !tasker.isRunning,
+                        label = {
+                            Text(
+                                text = "Browser 2 → Browser 1 Instruction (optional)",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        placeholder = {
+                            Text(
+                                text = "Leave blank to forward raw reply from Browser 2",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        },
+                        minLines = 1,
+                        maxLines = 2,
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = SurfaceContainerLowest,
+                            unfocusedContainerColor = SurfaceContainerLowest,
+                            focusedBorderColor = TealCyan,
+                            unfocusedBorderColor = OutlineDark
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("relay_prefix_b_to_a_input")
+                    )
+                } else {
+                    // Single-Browser Auto-Continuation Prompt
+                    OutlinedTextField(
+                        value = tasker.continuationPrompt,
+                        onValueChange = onPromptChange,
+                        enabled = !tasker.isRunning,
+                        label = { Text("Auto-Continuation Prompt", style = MaterialTheme.typography.labelSmall) },
+                        minLines = 2,
+                        maxLines = 3,
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = SurfaceContainerLowest,
+                            unfocusedContainerColor = SurfaceContainerLowest,
+                            focusedBorderColor = AmberSignal,
+                            unfocusedBorderColor = OutlineDark
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("tasker_prompt_input")
+                    )
                 }
             }
-
-            // Directional Relay Instructions
-            OutlinedTextField(
-                value = tasker.relayPrefixAToB,
-                onValueChange = onRelayPrefixAToBChange,
-                enabled = !tasker.isRunning,
-                label = {
-                    Text(
-                        text = "Browser 1 → Browser 2 Instruction (optional)",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                placeholder = {
-                    Text(
-                        text = "Leave blank to forward raw reply from Browser 1",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                minLines = 1,
-                maxLines = 2,
-                textStyle = MaterialTheme.typography.bodySmall,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = SurfaceContainerLowest,
-                    unfocusedContainerColor = SurfaceContainerLowest,
-                    focusedBorderColor = ElectricCobalt,
-                    unfocusedBorderColor = OutlineDark
-                ),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("relay_prefix_a_to_b_input")
-            )
-
-            OutlinedTextField(
-                value = tasker.relayPrefixBToA,
-                onValueChange = onRelayPrefixBToAChange,
-                enabled = !tasker.isRunning,
-                label = {
-                    Text(
-                        text = "Browser 2 → Browser 1 Instruction (optional)",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                placeholder = {
-                    Text(
-                        text = "Leave blank to forward raw reply from Browser 2",
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                },
-                minLines = 1,
-                maxLines = 2,
-                textStyle = MaterialTheme.typography.bodySmall,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = SurfaceContainerLowest,
-                    unfocusedContainerColor = SurfaceContainerLowest,
-                    focusedBorderColor = TealCyan,
-                    unfocusedBorderColor = OutlineDark
-                ),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("relay_prefix_b_to_a_input")
-            )
-        } else {
-            // Single-Browser Auto-Continuation Prompt
-            OutlinedTextField(
-                value = tasker.continuationPrompt,
-                onValueChange = onPromptChange,
-                enabled = !tasker.isRunning,
-                label = { Text("Auto-Continuation Prompt", style = MaterialTheme.typography.labelSmall) },
-                minLines = 2,
-                maxLines = 3,
-                textStyle = MaterialTheme.typography.bodySmall,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = SurfaceContainerLowest,
-                    unfocusedContainerColor = SurfaceContainerLowest,
-                    focusedBorderColor = AmberSignal,
-                    unfocusedBorderColor = OutlineDark
-                ),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("tasker_prompt_input")
-            )
         }
 
         // Completion Marker + Pause-on-Question Safety Toggle
@@ -600,7 +662,8 @@ private fun TaskerModePill(
 @Composable
 private fun RelayPipelineBar(
     activeSpeaker: ProfileId,
-    isRunning: Boolean
+    isRunning: Boolean,
+    pulseAlpha: Float
 ) {
     val isB1Speaking = activeSpeaker == ProfileId.PROFILE_A
     Row(
@@ -615,12 +678,13 @@ private fun RelayPipelineBar(
             accent = ElectricCobalt,
             active = isB1Speaking,
             isRunning = isRunning,
+            pulseAlpha = pulseAlpha,
             modifier = Modifier.weight(1f)
         )
         Surface(
             shape = RoundedCornerShape(999.dp),
             color = SurfaceContainerHigh,
-            border = BorderStroke(1.dp, if (isRunning) AmberSignal.copy(alpha = 0.6f) else OutlineDark)
+            border = BorderStroke(1.dp, if (isRunning) AmberSignal.copy(alpha = 0.65f) else OutlineDark)
         ) {
             Icon(
                 imageVector = if (isB1Speaking) {
@@ -640,6 +704,7 @@ private fun RelayPipelineBar(
             accent = TealCyan,
             active = !isB1Speaking,
             isRunning = isRunning,
+            pulseAlpha = pulseAlpha,
             modifier = Modifier.weight(1f)
         )
     }
@@ -651,6 +716,7 @@ private fun RelayNodeChip(
     accent: Color,
     active: Boolean,
     isRunning: Boolean,
+    pulseAlpha: Float,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -669,6 +735,7 @@ private fun RelayNodeChip(
                     .size(7.dp)
                     .clip(CircleShape)
                     .background(if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f))
+                    .alpha(if (active && isRunning) pulseAlpha else 1f)
             )
             Text(
                 text = if (active && isRunning) "$label • Live" else label,

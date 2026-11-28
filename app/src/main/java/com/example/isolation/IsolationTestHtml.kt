@@ -16,33 +16,50 @@ object IsolationTestHtml {
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
           <title>$browserLabel Launchpad</title>
           <style>
-            * { box-sizing: border-box; }
+            * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
             body {
               margin: 0;
-              padding: 14px 10px;
-              background: #0B0E14;
+              padding: 14px 10px 18px 10px;
+              min-height: 100vh;
+              background:
+                radial-gradient(circle at 18% 0%, ${accentHex}22 0%, transparent 55%),
+                #0B0E14;
               color: #F1F5F9;
               font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
             }
+            .header {
+              margin-bottom: 12px;
+            }
             .badge {
-              display: inline-block;
+              display: inline-flex;
+              align-items: center;
+              gap: 6px;
               font-size: 10px;
               font-weight: 700;
-              letter-spacing: 0.4px;
+              letter-spacing: 0.5px;
+              text-transform: uppercase;
               color: $accentHex;
-              background: rgba(255,255,255,0.06);
-              border: 1px solid $accentHex;
+              background: ${accentHex}18;
+              border: 1px solid ${accentHex}55;
               border-radius: 999px;
               padding: 3px 9px;
-              margin-bottom: 10px;
+              margin-bottom: 8px;
+            }
+            .dot {
+              width: 6px;
+              height: 6px;
+              border-radius: 50%;
+              background: #34D399;
+              box-shadow: 0 0 6px #34D399;
             }
             h2 {
-              margin: 0 0 4px 0;
+              margin: 0 0 3px 0;
               font-size: 15px;
               font-weight: 700;
+              letter-spacing: -0.2px;
             }
             p {
-              margin: 0 0 12px 0;
+              margin: 0;
               font-size: 11px;
               color: #94A3B8;
               line-height: 1.4;
@@ -50,53 +67,127 @@ object IsolationTestHtml {
             .grid {
               display: flex;
               flex-direction: column;
-              gap: 8px;
+              gap: 7px;
             }
             a.card {
-              display: block;
+              display: flex;
+              align-items: center;
+              gap: 10px;
               text-decoration: none;
-              background: #151A22;
-              border: 1px solid #252E3E;
-              border-left: 3px solid $accentHex;
-              border-radius: 10px;
-              padding: 10px 12px;
+              background: linear-gradient(135deg, #161C26 0%, #11161F 100%);
+              border: 1px solid #263142;
+              border-radius: 12px;
+              padding: 10px 10px;
               color: #F1F5F9;
+              transition: transform 0.12s ease, border-color 0.12s ease;
             }
             a.card:active {
-              background: #1C2330;
+              transform: scale(0.98);
+              border-color: $accentHex;
+              background: #1B2332;
+            }
+            .glyph {
+              flex-shrink: 0;
+              width: 30px;
+              height: 30px;
+              border-radius: 9px;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+              background: ${accentHex}1A;
+              border: 1px solid ${accentHex}44;
+              color: $accentHex;
+              font-size: 13px;
+              font-weight: 800;
+            }
+            .meta {
+              flex: 1;
+              min-width: 0;
             }
             .name {
               font-size: 13px;
               font-weight: 700;
-              margin-bottom: 2px;
+              line-height: 1.2;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
             }
             .url {
               font-size: 10px;
-              color: #94A3B8;
+              color: #64748B;
+              margin-top: 2px;
+              white-space: nowrap;
+              overflow: hidden;
+              text-overflow: ellipsis;
             }
+            .chev {
+              color: #475569;
+              font-size: 14px;
+              font-weight: 700;
+            }
+            .tip {
+              margin-top: 12px;
+              padding: 8px 10px;
+              border-radius: 10px;
+              background: #121721;
+              border: 1px dashed #253041;
+              font-size: 10px;
+              color: #94A3B8;
+              line-height: 1.4;
+            }
+            .tip strong { color: $accentHex; }
           </style>
         </head>
         <body>
-          <div class="badge">$browserLabel • $profileName</div>
-          <h2>Isolated AI Session</h2>
-          <p>Cookies, logins, and storage stay strictly inside $profileName. Choose an AI to open:</p>
+          <div class="header">
+            <div class="badge"><span class="dot"></span>$browserLabel • $profileName</div>
+            <h2>Isolated AI Workspace</h2>
+            <p>Private cookies &amp; sessions locked to $profileName.</p>
+          </div>
           <div class="grid">
             <a class="card" href="https://gemini.google.com/app">
-              <div class="name">Google Gemini</div>
-              <div class="url">gemini.google.com</div>
+              <div class="glyph">&#10022;</div>
+              <div class="meta">
+                <div class="name">Google Gemini</div>
+                <div class="url">gemini.google.com</div>
+              </div>
+              <div class="chev">&rsaquo;</div>
             </a>
             <a class="card" href="https://chatgpt.com/">
-              <div class="name">ChatGPT</div>
-              <div class="url">chatgpt.com</div>
+              <div class="glyph">&#9678;</div>
+              <div class="meta">
+                <div class="name">ChatGPT</div>
+                <div class="url">chatgpt.com</div>
+              </div>
+              <div class="chev">&rsaquo;</div>
             </a>
             <a class="card" href="https://claude.ai/new">
-              <div class="name">Claude</div>
-              <div class="url">claude.ai</div>
+              <div class="glyph">&#10035;</div>
+              <div class="meta">
+                <div class="name">Claude</div>
+                <div class="url">claude.ai</div>
+              </div>
+              <div class="chev">&rsaquo;</div>
             </a>
             <a class="card" href="https://www.perplexity.ai/">
-              <div class="name">Perplexity</div>
-              <div class="url">perplexity.ai</div>
+              <div class="glyph">&#9670;</div>
+              <div class="meta">
+                <div class="name">Perplexity</div>
+                <div class="url">perplexity.ai</div>
+              </div>
+              <div class="chev">&rsaquo;</div>
             </a>
+            <a class="card" href="https://chat.deepseek.com/">
+              <div class="glyph">&#9672;</div>
+              <div class="meta">
+                <div class="name">DeepSeek</div>
+                <div class="url">chat.deepseek.com</div>
+              </div>
+              <div class="chev">&rsaquo;</div>
+            </a>
+          </div>
+          <div class="tip">
+            <strong>Tip:</strong> Tap the header bar above to expand full-screen, or drag the center divider to resize.
           </div>
         </body>
         </html>

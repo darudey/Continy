@@ -5,6 +5,16 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +32,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -190,65 +202,82 @@ fun DualBridgeWorkspaceScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Recovery banner when reopening after an interrupted multi-batch task
-            state.recoverableCheckpoint?.let { checkpoint ->
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = AmberContainer,
-                    border = BorderStroke(1.dp, AmberSignal.copy(alpha = 0.7f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("task_recovery_banner")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            AnimatedVisibility(
+                visible = state.recoverableCheckpoint != null,
+                enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                state.recoverableCheckpoint?.let { checkpoint ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = AmberContainer,
+                        border = BorderStroke(1.dp, AmberSignal.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("task_recovery_banner")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Restore,
-                            contentDescription = null,
-                            tint = AmberSignal,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Interrupted Task Found (${checkpoint.batchesSent}/${checkpoint.maxBatches})",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = AmberSignal
-                            )
-                            Text(
-                                text = checkpoint.stopReason.ifBlank { "Tap Resume to continue safely." },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Button(
-                            onClick = { viewModel.resumeFromCheckpoint(checkpoint) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = AmberSignal,
-                                contentColor = OnAmberSignal
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .testTag("recovery_resume_button")
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Resume", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
-                        }
-                        TextButton(
-                            onClick = viewModel::dismissRecoverableCheckpoint,
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .height(32.dp)
-                                .testTag("recovery_dismiss_button")
-                        ) {
-                            Text("Dismiss", style = MaterialTheme.typography.labelSmall, color = AmberSignal)
+                            Icon(
+                                imageVector = Icons.Filled.Restore,
+                                contentDescription = null,
+                                tint = AmberSignal,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Interrupted Task Found (${checkpoint.batchesSent}/${checkpoint.maxBatches})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AmberSignal
+                                )
+                                Text(
+                                    text = checkpoint.stopReason.ifBlank { "Tap Resume to continue safely." },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Button(
+                                onClick = { viewModel.resumeFromCheckpoint(checkpoint) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = AmberSignal,
+                                    contentColor = OnAmberSignal
+                                ),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .testTag("recovery_resume_button")
+                            ) {
+                                Text("Resume", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(
+                                onClick = viewModel::dismissRecoverableCheckpoint,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .height(32.dp)
+                                    .testTag("recovery_dismiss_button")
+                            ) {
+                                Text("Dismiss", style = MaterialTheme.typography.labelSmall, color = AmberSignal)
+                            }
                         }
                     }
                 }
+            }
+
+            // Highlight whichever browser is currently monitored by Tasker / Auto-Relay
+            val activeAutomationProfile = if (state.tasker.isRunning) {
+                if (state.tasker.mode == TaskerMode.AUTO_RELAY) {
+                    state.tasker.relayActiveSpeaker
+                } else {
+                    state.tasker.targetProfile
+                }
+            } else {
+                null
             }
 
             // Area A + Area B: Dual Independent Isolated Browsers
@@ -260,6 +289,10 @@ fun DualBridgeWorkspaceScreen(
                 genB = generations[ProfileId.PROFILE_B] ?: 0,
                 splitRatio = state.splitRatio,
                 expandedBrowser = state.expandedBrowser,
+                savedUrlA = state.savedUrlA,
+                savedUrlB = state.savedUrlB,
+                prefsRestored = state.prefsRestored,
+                activeAutomationProfile = activeAutomationProfile,
                 onSplitDragDelta = viewModel::updateSplitRatio,
                 onSplitReset = viewModel::resetSplitRatio,
                 onToggleExpand = { viewModel.toggleExpandBrowser(it) },
@@ -268,184 +301,236 @@ fun DualBridgeWorkspaceScreen(
                 onGoBack = viewModel::goBack,
                 onGoForward = viewModel::goForward,
                 onReload = viewModel::reload,
+                onClearPageError = viewModel::clearPageError,
+                onManualRecoverRenderer = viewModel::manualRecoverRenderer,
                 onRequestClearSession = { viewModel.requestClearSession(it) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
             )
 
-            // Area C: Collapsible Context Bridge & Auto-Continuation Tasker Dock
+            // Area C: Collapsible Context Bridge & Auto-Continuation / Auto-Relay Dock
+            val dockAccent = when {
+                state.tasker.isRunning && state.tasker.mode == TaskerMode.AUTO_RELAY -> TealCyan
+                state.tasker.isRunning -> AmberSignal
+                state.activeDockTab == WorkspaceDockTab.BRIDGE -> ElectricCobalt
+                state.activeDockTab == WorkspaceDockTab.TASKER -> AmberSignal
+                else -> TealCyan
+            }
             Surface(
-                shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp, bottomStart = 10.dp, bottomEnd = 10.dp),
+                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 10.dp, bottomEnd = 10.dp),
                 color = SurfaceContainerLow,
                 border = BorderStroke(
                     1.dp,
-                    if (state.tasker.isRunning) AmberSignal.copy(alpha = 0.65f) else OutlineDark
+                    if (state.tasker.isRunning) dockAccent.copy(alpha = 0.72f) else OutlineDark.copy(alpha = 0.85f)
                 ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Dock Header Bar (always accessible even in Full-Screen mode!)
-                    Row(
+                    // Subtle accent top sheen + tactile grip handle
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.dp)
+                            .background(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color.Transparent,
+                                        dockAccent.copy(alpha = 0.75f),
+                                        Color.Transparent
+                                    )
+                                )
+                            )
+                    )
+
+                    // Dock Header Bar (always accessible even in Full-Screen mode)
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(onClick = viewModel::toggleDockExpanded)
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(top = 5.dp, bottom = 6.dp, start = 10.dp, end = 10.dp)
                             .testTag("dock_toggle_header"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .width(32.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(OutlineDark.copy(alpha = 0.9f))
+                        )
+                        Spacer(modifier = Modifier.height(5.dp))
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            WorkspaceDockTab.entries.forEach { tab ->
-                                val selected = state.isDockExpanded && state.activeDockTab == tab
-                                val accent = when (tab) {
-                                    WorkspaceDockTab.BRIDGE -> ElectricCobalt
-                                    WorkspaceDockTab.TASKER -> AmberSignal
-                                    WorkspaceDockTab.PRESETS -> TealCyan
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (selected) accent.copy(alpha = 0.22f) else SurfaceContainer,
-                                    border = BorderStroke(1.dp, if (selected) accent else OutlineDark),
-                                    modifier = Modifier
-                                        .clickable { viewModel.selectDockTab(tab) }
-                                        .testTag("dock_tab_${tab.name.lowercase()}")
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                WorkspaceDockTab.entries.forEach { tab ->
+                                    val selected = state.isDockExpanded && state.activeDockTab == tab
+                                    val accent = when (tab) {
+                                        WorkspaceDockTab.BRIDGE -> ElectricCobalt
+                                        WorkspaceDockTab.TASKER -> if (state.tasker.mode == TaskerMode.AUTO_RELAY) TealCyan else AmberSignal
+                                        WorkspaceDockTab.PRESETS -> TealCyan
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = if (selected) accent.copy(alpha = 0.22f) else SurfaceContainer,
+                                        border = BorderStroke(1.dp, if (selected) accent else OutlineDark.copy(alpha = 0.7f)),
+                                        modifier = Modifier
+                                            .clickable { viewModel.selectDockTab(tab) }
+                                            .testTag("dock_tab_${tab.name.lowercase()}")
                                     ) {
-                                        if (tab == WorkspaceDockTab.TASKER && state.tasker.isRunning) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(AmberSignal)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                        ) {
+                                            if (tab == WorkspaceDockTab.TASKER && state.tasker.isRunning) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(7.dp)
+                                                        .clip(CircleShape)
+                                                        .background(accent)
+                                                )
+                                            }
+                                            Text(
+                                                text = tab.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        Text(
-                                            text = tab.label,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
                                     }
                                 }
                             }
-                        }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (!state.isDockExpanded) {
-                                // Ultra-fast bridge pills when dock is collapsed!
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = ElectricCobalt.copy(alpha = 0.18f),
-                                    modifier = Modifier
-                                        .clickable {
-                                            viewModel.bridgeOneTap(ProfileId.PROFILE_A, ProfileId.PROFILE_B, true)
-                                        }
-                                        .testTag("collapsed_bridge_1_to_2")
-                                ) {
-                                    Text(
-                                        text = "1→2",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = ElectricCobalt,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (!state.isDockExpanded) {
+                                    // Ultra-fast bridge pills when dock is collapsed
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = ElectricCobalt.copy(alpha = 0.18f),
+                                        border = BorderStroke(1.dp, ElectricCobalt.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .clickable {
+                                                viewModel.bridgeOneTap(ProfileId.PROFILE_A, ProfileId.PROFILE_B, true)
+                                            }
+                                            .testTag("collapsed_bridge_1_to_2")
+                                    ) {
+                                        Text(
+                                            text = "1→2",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = ElectricCobalt,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = TealCyan.copy(alpha = 0.18f),
+                                        border = BorderStroke(1.dp, TealCyan.copy(alpha = 0.45f)),
+                                        modifier = Modifier
+                                            .clickable {
+                                                viewModel.bridgeOneTap(ProfileId.PROFILE_B, ProfileId.PROFILE_A, true)
+                                            }
+                                            .testTag("collapsed_bridge_2_to_1")
+                                    ) {
+                                        Text(
+                                            text = "2→1",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = TealCyan,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
                                 }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = TealCyan.copy(alpha = 0.18f),
-                                    modifier = Modifier
-                                        .clickable {
-                                            viewModel.bridgeOneTap(ProfileId.PROFILE_B, ProfileId.PROFILE_A, true)
-                                        }
-                                        .testTag("collapsed_bridge_2_to_1")
-                                ) {
-                                    Text(
-                                        text = "2→1",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = TealCyan,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = if (state.isDockExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                                    contentDescription = if (state.isDockExpanded) "Collapse dock" else "Expand dock",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
-                            Icon(
-                                imageVector = if (state.isDockExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
-                                contentDescription = if (state.isDockExpanded) "Collapse dock" else "Expand dock",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(22.dp)
-                            )
                         }
                     }
 
-                    // Expanded Dock Content (scrollable within clean bounded height so browsers stay usable!)
-                    if (state.isDockExpanded) {
-                        HorizontalDivider(color = OutlineDark.copy(alpha = 0.5f))
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 290.dp)
-                                .verticalScroll(rememberScrollState())
-                        ) {
-                            when (state.activeDockTab) {
-                                WorkspaceDockTab.BRIDGE -> BridgeDockPanel(
-                                    bridgeDraft = state.bridgeDraft,
-                                    presets = state.presets,
-                                    selectedPrefixId = state.selectedBridgePrefixId,
-                                    isBusy = state.isBridgeBusy,
-                                    onDraftChange = viewModel::updateBridgeDraft,
-                                    onSelectPrefix = viewModel::selectBridgePrefix,
-                                    onExtract = viewModel::extractFromBrowser,
-                                    onBridgeOneTap = viewModel::bridgeOneTap,
-                                    onSendDraft = viewModel::sendDraftToBrowser
-                                )
-
-                                WorkspaceDockTab.TASKER -> TaskerDockPanel(
-                                    tasker = state.tasker,
-                                    onSelectMode = viewModel::updateTaskerMode,
-                                    onSelectTarget = viewModel::updateTaskerTarget,
-                                    onApplyRelayTemplate = viewModel::applyRelayTemplate,
-                                    onRelayPrefixAToBChange = viewModel::updateRelayPrefixAToB,
-                                    onRelayPrefixBToAChange = viewModel::updateRelayPrefixBToA,
-                                    onPromptChange = viewModel::updateContinuationPrompt,
-                                    onMarkerChange = viewModel::updateCompletionMarker,
-                                    onMaxBatchesChange = viewModel::updateMaxBatches,
-                                    onStabilityChange = viewModel::updateStabilityWindow,
-                                    onTogglePauseOnQuestion = viewModel::togglePauseOnQuestion,
-                                    onStartOrResume = startTaskerWithPermissionCheck,
-                                    onPause = { viewModel.pauseTasker() },
-                                    onStop = { viewModel.stopTasker() }
-                                )
-
-                                WorkspaceDockTab.PRESETS -> PresetsAndHistoryPanel(
-                                    presets = state.presets,
-                                    history = state.history,
-                                    onSavePreset = viewModel::savePreset,
-                                    onApplyPreset = { preset ->
-                                        viewModel.applyPreset(
-                                            presetTitle = preset.title,
-                                            category = PresetCategory.safeFrom(preset.category),
-                                            promptText = preset.promptText,
-                                            presetId = preset.id
+                    // Expanded Dock Content with smooth spring collapse/expand and tab crossfade
+                    AnimatedVisibility(
+                        visible = state.isDockExpanded,
+                        enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(150)),
+                        exit = shrinkVertically(spring(stiffness = Spring.StiffnessMedium)) + fadeOut(tween(120))
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(color = OutlineDark.copy(alpha = 0.5f))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 296.dp)
+                                    .verticalScroll(rememberScrollState())
+                            ) {
+                                AnimatedContent(
+                                    targetState = state.activeDockTab,
+                                    transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(110)) },
+                                    label = "dockTabTransition"
+                                ) { activeTab ->
+                                    when (activeTab) {
+                                        WorkspaceDockTab.BRIDGE -> BridgeDockPanel(
+                                            bridgeDraft = state.bridgeDraft,
+                                            presets = state.presets,
+                                            selectedPrefixId = state.selectedBridgePrefixId,
+                                            isBusy = state.isBridgeBusy,
+                                            onDraftChange = viewModel::updateBridgeDraft,
+                                            onSelectPrefix = viewModel::selectBridgePrefix,
+                                            onExtract = viewModel::extractFromBrowser,
+                                            onBridgeOneTap = viewModel::bridgeOneTap,
+                                            onSendDraft = viewModel::sendDraftToBrowser
                                         )
-                                    },
-                                    onDeletePreset = viewModel::deletePreset,
-                                    onLoadHistoryToDraft = { snippet ->
-                                        viewModel.updateBridgeDraft(snippet)
-                                        viewModel.selectDockTab(WorkspaceDockTab.BRIDGE)
-                                    },
-                                    onDeleteHistory = viewModel::deleteHistoryEntry
-                                )
+
+                                        WorkspaceDockTab.TASKER -> TaskerDockPanel(
+                                            tasker = state.tasker,
+                                            onSelectMode = viewModel::updateTaskerMode,
+                                            onSelectTarget = viewModel::updateTaskerTarget,
+                                            onApplyRelayTemplate = viewModel::applyRelayTemplate,
+                                            onRelayPrefixAToBChange = viewModel::updateRelayPrefixAToB,
+                                            onRelayPrefixBToAChange = viewModel::updateRelayPrefixBToA,
+                                            onPromptChange = viewModel::updateContinuationPrompt,
+                                            onMarkerChange = viewModel::updateCompletionMarker,
+                                            onMaxBatchesChange = viewModel::updateMaxBatches,
+                                            onStabilityChange = viewModel::updateStabilityWindow,
+                                            onTogglePauseOnQuestion = viewModel::togglePauseOnQuestion,
+                                            onStartOrResume = startTaskerWithPermissionCheck,
+                                            onPause = { viewModel.pauseTasker() },
+                                            onStop = { viewModel.stopTasker() }
+                                        )
+
+                                        WorkspaceDockTab.PRESETS -> PresetsAndHistoryPanel(
+                                            presets = state.presets,
+                                            history = state.history,
+                                            onSavePreset = viewModel::savePreset,
+                                            onApplyPreset = { preset ->
+                                                viewModel.applyPreset(
+                                                    presetTitle = preset.title,
+                                                    category = PresetCategory.safeFrom(preset.category),
+                                                    promptText = preset.promptText,
+                                                    presetId = preset.id
+                                                )
+                                            },
+                                            onDeletePreset = viewModel::deletePreset,
+                                            onLoadHistoryToDraft = { snippet ->
+                                                viewModel.updateBridgeDraft(snippet)
+                                                viewModel.selectDockTab(WorkspaceDockTab.BRIDGE)
+                                            },
+                                            onDeleteHistory = viewModel::deleteHistoryEntry
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -635,62 +720,74 @@ private fun WorkspaceTopBar(
         color = SurfaceContainerLowest,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(ElectricCobalt))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.CompareArrows,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Box(Modifier.size(8.dp).clip(CircleShape).background(TealCyan))
-                }
-                Text(
-                    text = "DualBridge",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                if (taskerRunning) {
-                    val badgeAccent = if (taskerIsRelay) TealCyan else AmberSignal
-                    val badgeContainer = if (taskerIsRelay) TealCyan.copy(alpha = 0.2f) else AmberContainer
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = badgeContainer
+                        shape = RoundedCornerShape(9.dp),
+                        color = SurfaceContainer,
+                        border = BorderStroke(1.dp, OutlineDark.copy(alpha = 0.8f))
                     ) {
                         Row(
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
                         ) {
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(ElectricCobalt))
                             Icon(
-                                imageVector = if (taskerIsRelay) Icons.AutoMirrored.Filled.CompareArrows else Icons.Filled.PlayCircle,
+                                imageVector = Icons.AutoMirrored.Filled.CompareArrows,
                                 contentDescription = null,
-                                tint = badgeAccent,
-                                modifier = Modifier.size(12.dp)
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
                             )
-                            Text(
-                                text = taskerBadgeText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = badgeAccent,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Box(Modifier.size(7.dp).clip(CircleShape).background(TealCyan))
+                        }
+                    }
+                    Text(
+                        text = "DualBridge",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    if (taskerRunning) {
+                        val badgeAccent = if (taskerIsRelay) TealCyan else AmberSignal
+                        val badgeContainer = if (taskerIsRelay) TealCyan.copy(alpha = 0.2f) else AmberContainer
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = badgeContainer,
+                            border = BorderStroke(1.dp, badgeAccent.copy(alpha = 0.55f))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (taskerIsRelay) Icons.AutoMirrored.Filled.CompareArrows else Icons.Filled.PlayCircle,
+                                    contentDescription = null,
+                                    tint = badgeAccent,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Text(
+                                    text = taskerBadgeText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = badgeAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
-            }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
@@ -788,6 +885,21 @@ private fun WorkspaceTopBar(
                     }
                 }
             }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(
+                        brush = Brush.horizontalGradient(
+                            colors = listOf(
+                                ElectricCobalt.copy(alpha = 0.55f),
+                                OutlineDark.copy(alpha = 0.35f),
+                                TealCyan.copy(alpha = 0.55f)
+                            )
+                        )
+                    )
+            )
         }
     }
 }

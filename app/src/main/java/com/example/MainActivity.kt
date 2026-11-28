@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,12 +35,15 @@ import com.google.firebase.firestore.FirebaseFirestore
 
 class MainActivity : ComponentActivity() {
 
+    private var activeViewModel: DualBridgeViewModel? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
             DualBridgeTheme(darkTheme = true) {
                 DualBridgeAppRoot(
+                    onRegisterViewModel = { vm -> activeViewModel = vm },
                     onKeepScreenAwakeChanged = { keepAwake ->
                         if (keepAwake) {
                             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -51,10 +55,26 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onPause() {
+        super.onPause()
+        activeViewModel?.onAppPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        activeViewModel?.onAppResume()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        activeViewModel?.onAppTrimMemory(level)
+    }
 }
 
 @Composable
 private fun DualBridgeAppRoot(
+    onRegisterViewModel: (DualBridgeViewModel?) -> Unit,
     onKeepScreenAwakeChanged: (Boolean) -> Unit
 ) {
     val auth = remember { Firebase.auth }
@@ -88,6 +108,11 @@ private fun DualBridgeAppRoot(
             }
         }
     )
+
+    DisposableEffect(viewModel) {
+        onRegisterViewModel(viewModel)
+        onDispose { onRegisterViewModel(null) }
+    }
 
     // Attach or detach Firestore cloud sync strictly based on authenticated UID (never queries when null)
     LaunchedEffect(currentUser?.uid) {

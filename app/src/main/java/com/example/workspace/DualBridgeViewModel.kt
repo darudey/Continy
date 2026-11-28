@@ -9,12 +9,14 @@ import com.example.data.local.BridgeDirection
 import com.example.data.local.LocalTaskCheckpointEntity
 import com.example.data.local.PresetCategory
 import com.example.data.local.TaskRunStatus
+import com.example.data.local.WorkspacePreferencesStore
 import com.example.engine.CompletionClassifier
 import com.example.engine.RelayEngine
 import com.example.engine.RelayWorkflowTemplate
 import com.example.engine.TaskerMode
 import com.example.engine.TaskerStepDecision
 import com.example.isolation.BrowserControlState
+import com.example.isolation.DomProbeSnapshot
 import com.example.isolation.GenerationStatus
 import com.example.isolation.IsolationWebViewController
 import com.example.isolation.ProfileId
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -41,9 +44,19 @@ class DualBridgeViewModel(
     private val repository: DualBridgeRepository
 ) : ViewModel() {
 
+    private val prefsStore = WorkspacePreferencesStore(app)
+
     val webViewController: IsolationWebViewController = IsolationWebViewController(
         appContext = app,
-        onControllerLog = { msg -> Log.d(TAG, msg) }
+        onControllerLog = { msg -> Log.d(TAG, msg) },
+        onRendererGone = { profileId, autoRecovering ->
+            handleRendererGone(profileId, autoRecovering)
+        },
+        onPageUrlVisited = { profileId, visitedUrl ->
+            viewModelScope.launch {
+                prefsStore.saveBrowserUrl(profileId, visitedUrl)
+            }
+        }
     )
 
     private val networkMonitor = NetworkConnectivityMonitor(app)
@@ -59,6 +72,7 @@ class DualBridgeViewModel(
         webViewController.recreationGenerations
 
     private var taskerJob: Job? = null
+    private var splitSaveJob: Job? = null
     private var cloudSyncPresetsJob: Job? = null
     private var cloudSyncHistoryJob: Job? = null
     private var activeSyncedUid: String? = null
@@ -66,12 +80,54 @@ class DualBridgeViewModel(
     private val lastRelayedHashByProfile: MutableMap<ProfileId, String> = mutableMapOf()
 
     init {
+        restoreWorkspacePrefs()
         observeBrowsers()
         observeLocalData()
         observeNetworkAndService()
         viewModelScope.launch {
             repository.ensureStarterPresets()
         }
+    }
+
+    private fun restoreWorkspacePrefs() {
+        viewModelScope.launch {
+            val saved = prefsStore.snapshotFlow.first()
+            _uiState.update { state ->
+                state.copy(
+                    splitRatio = saved.splitRatio,
+                    keepScreenAwake = saved.keepScreenAwake,
+                    savedUrlA = saved.lastUrlA,
+                    savedUrlB = saved.lastUrlB,
+                    prefsRestored = true
+                )
+            }
+        }
+    }
+
+    private fun handleRendererGone(profileId: ProfileId, autoRecovering: Boolean) {
+        val t = _uiState.value.tasker
+        val affectsTasker = t.isRunning && (t.mode == TaskerMode.AUTO_RELAY || t.targetProfile == profileId)
+        if (affectsTasker) {
+            pauseTasker("${profileId.label} renderer restarted — paused safely so nothing is lost")
+        }
+        showToast(
+            if (autoRecovering) "${profileId.label} recovered from memory pressure — restoring page"
+            else "${profileId.label} needs manual recovery — tap Recover in that pane"
+        )
+    }
+
+    // --- Host Activity Lifecycle & Memory Hooks ---
+
+    fun onAppPause() {
+        webViewController.onHostPause(keepActiveForTasker = _uiState.value.tasker.isRunning)
+    }
+
+    fun onAppResume() {
+        webViewController.onHostResume()
+    }
+
+    fun onAppTrimMemory(level: Int) {
+        webViewController.onTrimMemory(level)
     }
 
     private fun observeBrowsers() {
@@ -204,6 +260,11 @@ class DualBridgeViewModel(
     fun goBack(profileId: ProfileId) = webViewController.goBack(profileId)
     fun goForward(profileId: ProfileId) = webViewController.goForward(profileId)
     fun reload(profileId: ProfileId) = webViewController.reload(profileId)
+    fun clearPageError(profileId: ProfileId) = webViewController.clearPageError(profileId)
+    fun manualRecoverRenderer(profileId: ProfileId) {
+        webViewController.manualRecoverRenderer(profileId)
+        showToast("Recovering ${profileId.label}...")
+    }
 
     fun requestClearSession(profileId: ProfileId?) {
         _uiState.update { it.copy(showClearSessionProfile = profileId) }
@@ -214,6 +275,11 @@ class DualBridgeViewModel(
         viewModelScope.launch {
             val (ok, detail) = webViewController.clearProfileOnly(profileId)
             if (ok) {
+                prefsStore.clearBrowserUrl(profileId)
+                _uiState.update { state ->
+                    if (profileId == ProfileId.PROFILE_A) state.copy(savedUrlA = null)
+                    else state.copy(savedUrlB = null)
+                }
                 val launchpadUrl = if (profileId == ProfileId.PROFILE_A) {
                     com.example.isolation.IsolationTestHtml.LAUNCHPAD_URL_A
                 } else {
@@ -228,13 +294,24 @@ class DualBridgeViewModel(
     }
 
     fun updateSplitRatio(deltaFraction: Float) {
+        var clamped = 0.5f
         _uiState.update { state ->
-            state.copy(splitRatio = (state.splitRatio + deltaFraction).coerceIn(0.25f, 0.75f))
+            clamped = (state.splitRatio + deltaFraction).coerceIn(0.25f, 0.75f)
+            state.copy(splitRatio = clamped)
+        }
+        splitSaveJob?.cancel()
+        splitSaveJob = viewModelScope.launch {
+            delay(350L)
+            prefsStore.saveSplitRatio(clamped)
         }
     }
 
     fun resetSplitRatio() {
         _uiState.update { it.copy(splitRatio = 0.5f) }
+        splitSaveJob?.cancel()
+        viewModelScope.launch {
+            prefsStore.saveSplitRatio(0.5f)
+        }
     }
 
     fun toggleExpandBrowser(profileId: ProfileId?) {
@@ -252,12 +329,16 @@ class DualBridgeViewModel(
     }
 
     fun toggleKeepScreenAwake() {
+        var next = false
         _uiState.update { state ->
-            val next = !state.keepScreenAwake
+            next = !state.keepScreenAwake
             state.copy(
                 keepScreenAwake = next,
                 toastMessage = if (next) "Keep Screen Awake enabled" else "Keep Screen Awake disabled"
             )
+        }
+        viewModelScope.launch {
+            prefsStore.saveKeepScreenAwake(next)
         }
     }
 
@@ -611,7 +692,7 @@ class DualBridgeViewModel(
                 while (isActive) {
                     val current = _uiState.value.tasker
                     val monitoredProfile = if (isRelay) currentSpeaker else current.targetProfile
-                    val probe = webViewController.probeDom(monitoredProfile)
+                    val probe = probeDomWithRetry(monitoredProfile)
                     updateProbe(monitoredProfile, probe)
 
                     if (probe.probeError != null) {
@@ -1028,28 +1109,65 @@ class DualBridgeViewModel(
         }
     }
 
-    private suspend fun deliverText(target: ProfileId, text: String, alsoSend: Boolean): Boolean {
-        val before = webViewController.probeDom(target)
-        val insertRes = webViewController.insertChatText(target, text)
-        if (!insertRes.ok) return false
-        if (!alsoSend) return true
-
-        delay(280L)
-        val sendRes = webViewController.sendChatMessage(target)
-        if (!sendRes.ok) return false
-
-        val deadline = System.currentTimeMillis() + 3500L
-        while (System.currentTimeMillis() < deadline) {
-            delay(400L)
-            val after = webViewController.probeDom(target)
-            if ((after.inputDetected && after.inputCurrentLength == 0) ||
-                after.messageCount > before.messageCount ||
-                after.stopButtonVisible
-            ) {
-                return true
-            }
+    private suspend fun probeDomWithRetry(profileId: ProfileId, maxAttempts: Int = 2): DomProbeSnapshot {
+        var latest = webViewController.probeDom(profileId)
+        var attempt = 1
+        while (latest.probeError != null && attempt < maxAttempts) {
+            delay(650L)
+            latest = webViewController.probeDom(profileId)
+            attempt++
         }
-        return true
+        return latest
+    }
+
+    private suspend fun deliverText(target: ProfileId, text: String, alsoSend: Boolean): Boolean {
+        for (attempt in 1..2) {
+            val before = probeDomWithRetry(target)
+            if (before.probeError != null) {
+                if (attempt == 2) return false
+                delay(550L)
+                continue
+            }
+
+            val insertRes = webViewController.insertChatText(target, text)
+            if (!insertRes.ok) {
+                if (attempt == 2) return false
+                delay(550L)
+                continue
+            }
+            if (!alsoSend) return true
+
+            delay(320L)
+            val sendRes = webViewController.sendChatMessage(target)
+            if (!sendRes.ok) {
+                if (attempt == 2) return false
+                delay(600L)
+                continue
+            }
+
+            // Confirm submission via input clear, new message node, or streaming stop button
+            val deadline = System.currentTimeMillis() + 3600L
+            while (System.currentTimeMillis() < deadline) {
+                delay(400L)
+                val after = webViewController.probeDom(target)
+                if ((after.inputDetected && after.inputCurrentLength == 0) ||
+                    after.messageCount > before.messageCount ||
+                    after.stopButtonVisible
+                ) {
+                    return true
+                }
+            }
+
+            // If composer still holds the exact unsent text, retry clicking send once before failing
+            val postCheck = webViewController.probeDom(target)
+            if (postCheck.inputDetected && postCheck.inputCurrentLength > 0 && attempt == 1) {
+                Log.w(TAG, "Composer still populated in ${target.label} after attempt 1 — retrying send")
+                delay(450L)
+                continue
+            }
+            return postCheck.probeError == null && (!postCheck.inputDetected || postCheck.inputCurrentLength == 0)
+        }
+        return false
     }
 
     private fun normalizeHttpsUrl(raw: String): String? {

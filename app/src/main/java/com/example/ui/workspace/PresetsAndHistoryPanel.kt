@@ -1,8 +1,10 @@
 package com.example.ui.workspace
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,9 +13,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material3.AlertDialog
@@ -34,8 +38,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.local.BridgeDirection
@@ -47,6 +53,7 @@ import com.example.ui.theme.ElectricCobalt
 import com.example.ui.theme.OnElectricCobalt
 import com.example.ui.theme.OutlineDark
 import com.example.ui.theme.SurfaceContainer
+import com.example.ui.theme.SurfaceContainerHigh
 import com.example.ui.theme.SurfaceContainerLowest
 import com.example.ui.theme.TealCyan
 
@@ -74,12 +81,23 @@ fun PresetsAndHistoryPanel(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = "Saved Prompt Presets (${presets.size})",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = TealCyan,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Prompt Presets (${presets.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
             Button(
                 onClick = { showCreateDialog = true },
                 shape = RoundedCornerShape(10.dp),
@@ -98,24 +116,31 @@ fun PresetsAndHistoryPanel(
             }
         }
 
-        // Preset Cards
+        // Preset Cards with left accent rail
         presets.forEach { preset ->
             val category = PresetCategory.safeFrom(preset.category)
             val accent = if (category == PresetCategory.BRIDGE) TealCyan else AmberSignal
             Surface(
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = SurfaceContainerLowest,
-                border = BorderStroke(1.dp, OutlineDark),
+                border = BorderStroke(1.dp, OutlineDark.copy(alpha = 0.85f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { onApplyPreset(preset) }
                     .testTag("preset_card_${preset.id}")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(accent)
+                    )
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
@@ -177,11 +202,11 @@ fun PresetsAndHistoryPanel(
             Icon(
                 imageVector = Icons.Filled.History,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = ElectricCobalt,
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                text = "Recent Bridge & Tasker History (${history.size})",
+                text = "Recent Activity (${history.size})",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
@@ -189,18 +214,51 @@ fun PresetsAndHistoryPanel(
         }
 
         if (history.isEmpty()) {
-            Text(
-                text = "Bridged messages and auto-continuation batches will appear here and sync to your account.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = SurfaceContainerLowest,
+                border = BorderStroke(1.dp, OutlineDark.copy(alpha = 0.6f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = "No bridged messages yet",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "One-tap bridges, Auto-Relay turns, and Auto-Continue batches appear here for instant reuse.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
         } else {
             history.take(12).forEach { entry ->
                 val dir = BridgeDirection.safeFrom(entry.direction)
+                val dirAccent = when (dir) {
+                    BridgeDirection.A_TO_B, BridgeDirection.TO_A -> ElectricCobalt
+                    BridgeDirection.B_TO_A, BridgeDirection.TO_B -> TealCyan
+                    BridgeDirection.AUTO_A, BridgeDirection.AUTO_B -> AmberSignal
+                }
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = SurfaceContainer,
-                    border = BorderStroke(1.dp, OutlineDark.copy(alpha = 0.6f)),
+                    border = BorderStroke(1.dp, OutlineDark.copy(alpha = 0.65f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onLoadHistoryToDraft(entry.previewText) }
@@ -213,18 +271,34 @@ fun PresetsAndHistoryPanel(
                     ) {
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Text(
-                                text = "${dir.label} • ${entry.charCount} chars (tap to load draft)",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ElectricCobalt,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = dirAccent.copy(alpha = 0.18f)
+                                ) {
+                                    Text(
+                                        text = dir.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = dirAccent,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "${entry.charCount} chars • Tap to load",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                             Text(
                                 text = entry.previewText,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -265,7 +339,7 @@ private fun CreatePresetDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = SurfaceContainer,
+        containerColor = SurfaceContainerHigh,
         title = {
             Text(
                 text = "New Prompt Preset",
@@ -292,7 +366,10 @@ private fun CreatePresetDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 9.dp)
                             )
                         }
                     }
@@ -303,6 +380,7 @@ private fun CreatePresetDialog(
                     onValueChange = { if (it.length <= 80) title = it },
                     label = { Text("Title (max 80 chars)") },
                     singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = SurfaceContainerLowest,
                         unfocusedContainerColor = SurfaceContainerLowest
@@ -318,6 +396,7 @@ private fun CreatePresetDialog(
                     label = { Text("Prompt / Template Text") },
                     minLines = 3,
                     maxLines = 5,
+                    shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = SurfaceContainerLowest,
                         unfocusedContainerColor = SurfaceContainerLowest
@@ -332,9 +411,13 @@ private fun CreatePresetDialog(
             Button(
                 onClick = { onSave(title, category, prompt) },
                 enabled = title.isNotBlank() && prompt.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ElectricCobalt,
+                    contentColor = OnElectricCobalt
+                ),
                 modifier = Modifier.testTag("save_preset_confirm_button")
             ) {
-                Text("Save Preset")
+                Text("Save Preset", fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {

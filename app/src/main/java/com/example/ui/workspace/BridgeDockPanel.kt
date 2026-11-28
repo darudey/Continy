@@ -15,13 +15,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -68,7 +72,7 @@ fun BridgeDockPanel(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Primary One-Tap Context Bridge Actions
+        // Primary One-Tap Context Bridge Hero Actions
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -79,26 +83,42 @@ fun BridgeDockPanel(
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ElectricCobalt,
-                    contentColor = OnElectricCobalt
+                    contentColor = OnElectricCobalt,
+                    disabledContainerColor = ElectricCobalt.copy(alpha = 0.45f)
                 ),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
+                    .height(48.dp)
                     .testTag("bridge_1_to_2_button")
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.CompareArrows,
-                    contentDescription = null,
-                    modifier = Modifier.size(17.dp)
-                )
-                Spacer(modifier = Modifier.size(6.dp))
-                Text(
-                    text = "Bridge 1 → 2",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
+                if (isBusy) {
+                    CircularProgressIndicator(
+                        color = OnElectricCobalt,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Text(
+                        text = "Bridge 1",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text(
+                        text = "2",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
             }
 
             Button(
@@ -107,26 +127,42 @@ fun BridgeDockPanel(
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = TealCyan,
-                    contentColor = OnTealCyan
+                    contentColor = OnTealCyan,
+                    disabledContainerColor = TealCyan.copy(alpha = 0.45f)
                 ),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
+                    .height(48.dp)
                     .testTag("bridge_2_to_1_button")
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.CompareArrows,
-                    contentDescription = null,
-                    modifier = Modifier.size(17.dp)
-                )
-                Spacer(modifier = Modifier.size(6.dp))
-                Text(
-                    text = "Bridge 2 → 1",
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
+                if (isBusy) {
+                    CircularProgressIndicator(
+                        color = OnTealCyan,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                } else {
+                    Text(
+                        text = "Bridge 2",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.size(4.dp))
+                    Text(
+                        text = "1",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
             }
         }
 
@@ -141,6 +177,7 @@ fun BridgeDockPanel(
             Text(
                 text = "Prefix:",
                 style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             TemplateChip(
@@ -161,15 +198,38 @@ fun BridgeDockPanel(
             }
         }
 
-        // Editable Context Draft Composer
+        // Editable Context Draft Composer with live char count & quick clear
         OutlinedTextField(
             value = bridgeDraft,
             onValueChange = onDraftChange,
+            label = {
+                Text(
+                    text = if (bridgeDraft.isNotBlank()) "Bridge Draft • ${bridgeDraft.length} chars" else "Bridge Draft",
+                    style = MaterialTheme.typography.labelSmall
+                )
+            },
             placeholder = {
                 Text(
                     text = "Extract an AI answer or type a prompt to send to Browser 1 or Browser 2...",
                     style = MaterialTheme.typography.bodySmall
                 )
+            },
+            trailingIcon = if (bridgeDraft.isNotEmpty()) {
+                {
+                    IconButton(
+                        onClick = { onDraftChange("") },
+                        modifier = Modifier.testTag("clear_bridge_draft_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Clear draft",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            } else {
+                null
             },
             minLines = 2,
             maxLines = 4,
@@ -180,13 +240,13 @@ fun BridgeDockPanel(
                 focusedBorderColor = ElectricCobalt,
                 unfocusedBorderColor = OutlineDark
             ),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("bridge_draft_input")
         )
 
-        // Manual Extract & Targeted Insert/Send Controls
+        // Manual Extract & Targeted Send Controls
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -229,7 +289,7 @@ fun BridgeDockPanel(
             )
         }
 
-        // Insert-only (no send) secondary row
+        // Insert-only (no auto-send) secondary row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -238,11 +298,14 @@ fun BridgeDockPanel(
                 onClick = { onSendDraft(ProfileId.PROFILE_A, false) },
                 enabled = !isBusy && bridgeDraft.isNotBlank(),
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, OutlineDark),
+                border = BorderStroke(
+                    1.dp,
+                    if (bridgeDraft.isNotBlank()) ElectricCobalt.copy(alpha = 0.45f) else OutlineDark.copy(alpha = 0.6f)
+                ),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(34.dp)
+                    .height(36.dp)
                     .testTag("insert_only_b1_button")
             ) {
                 Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp))
@@ -253,11 +316,14 @@ fun BridgeDockPanel(
                 onClick = { onSendDraft(ProfileId.PROFILE_B, false) },
                 enabled = !isBusy && bridgeDraft.isNotBlank(),
                 shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, OutlineDark),
+                border = BorderStroke(
+                    1.dp,
+                    if (bridgeDraft.isNotBlank()) TealCyan.copy(alpha = 0.45f) else OutlineDark.copy(alpha = 0.6f)
+                ),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(34.dp)
+                    .height(36.dp)
                     .testTag("insert_only_b2_button")
             ) {
                 Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp))
@@ -291,7 +357,7 @@ private fun TemplateChip(
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.5.dp)
         )
     }
 }
@@ -311,7 +377,7 @@ private fun CompactBridgeChipButton(
         color = if (enabled) SurfaceContainerHigh else SurfaceContainer,
         border = BorderStroke(1.dp, if (enabled) accent.copy(alpha = 0.45f) else OutlineDark.copy(alpha = 0.4f)),
         modifier = modifier
-            .height(38.dp)
+            .height(40.dp)
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(tag)
     ) {
@@ -330,6 +396,7 @@ private fun CompactBridgeChipButton(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (enabled) FontWeight.Medium else FontWeight.Normal,
                 color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

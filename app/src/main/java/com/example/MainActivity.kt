@@ -1,0 +1,132 @@
+package com.example
+
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.auth.authStateFlow
+import com.example.auth.onGoogleSignInClicked
+import com.example.auth.signOutDualBridge
+import com.example.data.DualBridgeRepository
+import com.example.data.cloud.DualBridgeCloudRepository
+import com.example.data.local.DualBridgeDatabase
+import com.example.ui.theme.DualBridgeTheme
+import com.example.ui.workspace.DualBridgeWorkspaceScreen
+import com.example.workspace.DualBridgeViewModel
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            DualBridgeTheme(darkTheme = true) {
+                DualBridgeAppRoot(
+                    onKeepScreenAwakeChanged = { keepAwake ->
+                        if (keepAwake) {
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        } else {
+                            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DualBridgeAppRoot(
+    onKeepScreenAwakeChanged: (Boolean) -> Unit
+) {
+    val auth = remember { Firebase.auth }
+    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    var isSigningIn by remember { mutableStateOf(false) }
+    var authErrorMessage by remember { mutableStateOf<String?>(null) }
+
+    // Single persistent workspace ViewModel so optional Cloud Sync sign-in never reloads open browsers
+    val viewModel: DualBridgeViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val firestore = FirebaseFirestore.getInstance(databaseId)
+                val cloudRepo = DualBridgeCloudRepository(db = firestore)
+                val localDao = DualBridgeDatabase.getInstance(app).dualBridgeDao()
+                val repo = DualBridgeRepository(
+                    dao = localDao,
+                    cloud = cloudRepo
+                )
+                DualBridgeViewModel(
+                    app = app,
+                    repository = repo
+                )
+            }
+        }
+    )
+
+    // Attach or detach Firestore cloud sync strictly based on authenticated UID (never queries when null)
+    LaunchedEffect(currentUser?.uid) {
+        viewModel.onAuthUserChanged(currentUser?.uid)
+    }
+
+    DualBridgeWorkspaceScreen(
+        viewModel = viewModel,
+        isSignedIn = currentUser != null,
+        userEmail = currentUser?.email,
+        isSigningIn = isSigningIn,
+        authErrorMessage = authErrorMessage,
+        onClearAuthError = { authErrorMessage = null },
+        onKeepScreenAwakeChanged = onKeepScreenAwakeChanged,
+        onSignInWithGoogleClick = {
+            if (isSigningIn) return@DualBridgeWorkspaceScreen
+            authErrorMessage = null
+            isSigningIn = true
+            onGoogleSignInClicked(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    isSigningIn = false
+                    authErrorMessage = null
+                },
+                onAuthError = { msg ->
+                    isSigningIn = false
+                    authErrorMessage = msg
+                },
+                scope = scope,
+                onAuthCancelled = {
+                    isSigningIn = false
+                }
+            )
+        },
+        onSignOutClick = {
+            // Detach Firestore listeners BEFORE Firebase signOut() to avoid PERMISSION_DENIED races
+            viewModel.detachCloudSync()
+            signOutDualBridge(credentialManager = credentialManager, scope = scope)
+        }
+    )
+}

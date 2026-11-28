@@ -1,0 +1,153 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    // Validation helper: PromptPreset
+    function isValidPromptPreset(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.category is string && (data.category == 'BRIDGE' || data.category == 'CONTINUATION') &&
+             data.promptText is string && data.promptText.size() >= 1 && data.promptText.size() <= 4000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Validation helper: TaskCheckpoint
+    function isValidTaskCheckpoint(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.targetProfile is string && (data.targetProfile == 'profile_A' || data.targetProfile == 'profile_B') &&
+             data.status is string && (
+               data.status == 'RUNNING' ||
+               data.status == 'PAUSED' ||
+               data.status == 'WAITING_FOR_USER' ||
+               data.status == 'COMPLETED' ||
+               data.status == 'STOPPED'
+             ) &&
+             data.continuationPrompt is string && data.continuationPrompt.size() >= 1 && data.continuationPrompt.size() <= 2000 &&
+             data.completionMarker is string && data.completionMarker.size() <= 120 &&
+             data.batchesSent is int && data.batchesSent >= 0 && data.batchesSent <= 100 &&
+             data.maxBatches is int && data.maxBatches >= 1 && data.maxBatches <= 20 &&
+             data.lastResponseHash is string && data.lastResponseHash.size() <= 128 &&
+             data.stopReason is string && data.stopReason.size() <= 300 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // Validation helper: BridgeHistoryEntry
+    function isValidBridgeHistoryEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.direction is string && (
+               data.direction == 'A_TO_B' ||
+               data.direction == 'B_TO_A' ||
+               data.direction == 'TO_A' ||
+               data.direction == 'TO_B' ||
+               data.direction == 'AUTO_A' ||
+               data.direction == 'AUTO_B'
+             ) &&
+             data.previewText is string && data.previewText.size() >= 1 && data.previewText.size() <= 4000 &&
+             data.charCount is int && data.charCount >= 0 && data.charCount <= 500000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // User-scoped presets subcollection
+    match /users/{userId}/presets/{presetId} {
+      allow get: if isOwner(userId) && isValidId(presetId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(presetId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'category', 'promptText', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'category', 'promptText', 'createdAt', 'updatedAt']) &&
+                       isValidPromptPreset(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(presetId) &&
+                       isValidPromptPreset(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'promptText', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(presetId);
+    }
+
+    // User-scoped task checkpoints subcollection (terminal state locking on COMPLETED)
+    match /users/{userId}/tasks/{taskId} {
+      allow get: if isOwner(userId) && isValidId(taskId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(taskId) &&
+                       incoming().keys().hasAll([
+                         'userId', 'targetProfile', 'status', 'continuationPrompt',
+                         'completionMarker', 'batchesSent', 'maxBatches',
+                         'lastResponseHash', 'stopReason', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'targetProfile', 'status', 'continuationPrompt',
+                         'completionMarker', 'batchesSent', 'maxBatches',
+                         'lastResponseHash', 'stopReason', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidTaskCheckpoint(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(taskId) &&
+                       isValidTaskCheckpoint(incoming(), userId) &&
+                       existing().status != 'COMPLETED' &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'status', 'batchesSent', 'lastResponseHash', 'stopReason', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(taskId);
+    }
+
+    // User-scoped bridge history subcollection (append-only + delete)
+    match /users/{userId}/history/{entryId} {
+      allow get: if isOwner(userId) && isValidId(entryId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(entryId) &&
+                       incoming().keys().hasAll(['userId', 'direction', 'previewText', 'charCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'direction', 'previewText', 'charCount', 'createdAt', 'updatedAt']) &&
+                       isValidBridgeHistoryEntry(incoming(), userId);
+
+      allow update: if false;
+
+      allow delete: if isOwner(userId) && isValidId(entryId);
+    }
+  }
+}

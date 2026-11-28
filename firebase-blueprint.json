@@ -1,0 +1,156 @@
+{
+  "entities": {
+    "PromptPreset": {
+      "title": "PromptPreset",
+      "description": "Reusable bridge template or auto-continuation prompt saved by a user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching path userId."
+        },
+        "title": {
+          "type": "string",
+          "description": "Short human-readable preset name (1-80 chars)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["BRIDGE", "CONTINUATION"],
+          "description": "Whether this preset applies to Context Bridge prefixing or Auto-Continuation."
+        },
+        "promptText": {
+          "type": "string",
+          "description": "Prompt text content (1-4000 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp(); immutable after create."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "title", "category", "promptText", "createdAt", "updatedAt"]
+    },
+    "TaskCheckpoint": {
+      "title": "TaskCheckpoint",
+      "description": "Recoverable state checkpoint for a DualBridge auto-continuation task run.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching path userId."
+        },
+        "targetProfile": {
+          "type": "string",
+          "enum": ["profile_A", "profile_B"],
+          "description": "Isolated browser profile targeted by this task."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["RUNNING", "PAUSED", "WAITING_FOR_USER", "COMPLETED", "STOPPED"],
+          "description": "Current lifecycle state of the task run. COMPLETED is terminal."
+        },
+        "continuationPrompt": {
+          "type": "string",
+          "description": "Continuation instruction sent on each batch (1-2000 chars)."
+        },
+        "completionMarker": {
+          "type": "string",
+          "description": "Optional marker token signaling task completion (0-120 chars)."
+        },
+        "batchesSent": {
+          "type": "integer",
+          "description": "Number of continuation batches sent so far (0-100)."
+        },
+        "maxBatches": {
+          "type": "integer",
+          "description": "Configured safety cap on continuation batches (1-20)."
+        },
+        "lastResponseHash": {
+          "type": "string",
+          "description": "Normalized hash of the last observed AI response (0-128 chars)."
+        },
+        "stopReason": {
+          "type": "string",
+          "description": "Optional human-readable pause or stop reason (0-300 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp(); immutable after create."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "targetProfile",
+        "status",
+        "continuationPrompt",
+        "completionMarker",
+        "batchesSent",
+        "maxBatches",
+        "lastResponseHash",
+        "stopReason",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BridgeHistoryEntry": {
+      "title": "BridgeHistoryEntry",
+      "description": "Immutable audit record of a context bridge transfer or auto-continuation step.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching path userId."
+        },
+        "direction": {
+          "type": "string",
+          "enum": ["A_TO_B", "B_TO_A", "TO_A", "TO_B", "AUTO_A", "AUTO_B"],
+          "description": "Direction of transfer or automated send."
+        },
+        "previewText": {
+          "type": "string",
+          "description": "Truncated snippet of transferred text (1-4000 chars)."
+        },
+        "charCount": {
+          "type": "integer",
+          "description": "Total character length of transferred text (0-500000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "direction", "previewText", "charCount", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/presets/{presetId}": {
+      "schema": { "$ref": "#/entities/PromptPreset" },
+      "description": "User-owned prompt presets and bridge templates."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/TaskCheckpoint" },
+      "description": "User-owned auto-continuation task checkpoints for recovery and cloud history."
+    },
+    "/users/{userId}/history/{entryId}": {
+      "schema": { "$ref": "#/entities/BridgeHistoryEntry" },
+      "description": "User-owned log of recent bridge transfers and automated continuation actions."
+    }
+  }
+}

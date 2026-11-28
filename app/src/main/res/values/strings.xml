@@ -1,0 +1,22 @@
+<resources>
+    <string name="app_name">DualBridge</string>
+
+    <string name="title_isolation_poc">Browser Profile Isolation Diagnostics</string>
+    <string name="action_run_all_tests">Run All Tests (A–H)</string>
+    <string name="action_clear_profile_a">Clear Profile A</string>
+    <string name="action_clear_profile_b">Clear Profile B</string>
+    <string name="action_retest_persistence">Re-Read Persistence</string>
+    <string name="action_copy_report">Copy Report</string>
+    <string name="action_reset_test_page">Test Page</string>
+
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_forward">Navigate forward</string>
+    <string name="cd_reload">Reload page</string>
+    <string name="cd_copy_report">Copy diagnostic report</string>
+    <string name="cd_fullscreen_pane">Toggle full-screen browser pane</string>
+
+    <string name="tab_isolation">1: Isolation</string>
+    <string name="tab_ai_auth">2: AI Auth</string>
+    <string name="tab_automation">3: Bridge</string>
+    <string name="action_inspect_auth">Inspect Auth Diagnostics (A &amp; B)</string>
+</resources>

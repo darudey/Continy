@@ -1,0 +1,6 @@
+{
+  "name": "DualBridge",
+  "description": "Dual independent AI browser workspace with isolated browser profiles, one-tap context bridging between AIs, auto-continuation tasker, and cloud-synced presets and task recovery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

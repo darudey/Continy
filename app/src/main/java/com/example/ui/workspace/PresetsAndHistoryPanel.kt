@@ -82,15 +82,23 @@ fun PresetsAndHistoryPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Filled.AutoAwesome,
-                    contentDescription = null,
-                    tint = TealCyan,
-                    modifier = Modifier.size(16.dp)
-                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(TealCyan.copy(alpha = 0.16f))
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = TealCyan,
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
                 Text(
                     text = "Prompt Presets (${presets.size})",
                     style = MaterialTheme.typography.titleSmall,
@@ -105,9 +113,9 @@ fun PresetsAndHistoryPanel(
                     containerColor = ElectricCobalt,
                     contentColor = OnElectricCobalt
                 ),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier
-                    .height(34.dp)
+                    .height(38.dp)
                     .testTag("add_preset_button")
             ) {
                 Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -196,15 +204,23 @@ fun PresetsAndHistoryPanel(
 
         // Recent Bridge & Tasker History
         Row(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                imageVector = Icons.Filled.History,
-                contentDescription = null,
-                tint = ElectricCobalt,
-                modifier = Modifier.size(16.dp)
-            )
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ElectricCobalt.copy(alpha = 0.16f))
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.History,
+                    contentDescription = null,
+                    tint = ElectricCobalt,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
             Text(
                 text = "Recent Activity (${history.size})",
                 style = MaterialTheme.typography.titleSmall,

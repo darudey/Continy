@@ -42,8 +42,11 @@ import com.example.ui.theme.ObsidianBackground
 import com.example.ui.workspace.DualBridgeWorkspaceScreen
 import com.example.workspace.DualBridgeViewModel
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.emptyFlow
 
 class MainActivity : ComponentActivity() {
 
@@ -92,11 +95,23 @@ private fun DualBridgeAppRoot(
     onRegisterViewModel: (DualBridgeViewModel?) -> Unit,
     onKeepScreenAwakeChanged: (Boolean) -> Unit
 ) {
-    val auth = remember { Firebase.auth }
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val auth: FirebaseAuth? = remember(context) {
+        runCatching {
+            val appCtx = context.applicationContext
+            if (FirebaseApp.getApps(appCtx).isEmpty()) {
+                FirebaseApp.initializeApp(appCtx)
+            }
+            Firebase.auth
+        }.getOrNull()
+    }
+    val currentUser by remember(auth) {
+        auth?.authStateFlow() ?: emptyFlow()
+    }.collectAsStateWithLifecycle(initialValue = auth?.currentUser)
+    val credentialManager = remember(context) {
+        runCatching { CredentialManager.create(context) }.getOrNull()
+    }
 
     var isSigningIn by remember { mutableStateOf(false) }
     var authErrorMessage by remember { mutableStateOf<String?>(null) }
@@ -108,9 +123,23 @@ private fun DualBridgeAppRoot(
                 val app = checkNotNull(this[APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val firestore = FirebaseFirestore.getInstance(databaseId)
-                val cloudRepo = DualBridgeCloudRepository(db = firestore)
+                val cloudRepo = runCatching {
+                    val databaseId = app.getString(R.string.firestore_database_id)
+                    DualBridgeCloudRepository(
+                        dbProvider = {
+                            if (FirebaseApp.getApps(app).isEmpty()) {
+                                FirebaseApp.initializeApp(app)
+                            }
+                            FirebaseFirestore.getInstance(databaseId)
+                        },
+                        authProvider = {
+                            if (FirebaseApp.getApps(app).isEmpty()) {
+                                FirebaseApp.initializeApp(app)
+                            }
+                            Firebase.auth
+                        }
+                    )
+                }.getOrNull()
                 val localDao = DualBridgeDatabase.getInstance(app).dualBridgeDao()
                 val repo = DualBridgeRepository(
                     dao = localDao,
@@ -175,11 +204,16 @@ private fun DualBridgeAppRoot(
                     onKeepScreenAwakeChanged = onKeepScreenAwakeChanged,
                     onSignInWithGoogleClick = {
                         if (isSigningIn) return@DualBridgeWorkspaceScreen
+                        val cm = credentialManager
+                        if (auth == null || cm == null) {
+                            authErrorMessage = "Cloud Sync is unavailable on this device. DualBridge continues working locally."
+                            return@DualBridgeWorkspaceScreen
+                        }
                         authErrorMessage = null
                         isSigningIn = true
                         onGoogleSignInClicked(
                             context = context,
-                            credentialManager = credentialManager,
+                            credentialManager = cm,
                             onAuthSuccess = {
                                 isSigningIn = false
                                 authErrorMessage = null
@@ -197,7 +231,9 @@ private fun DualBridgeAppRoot(
                     onSignOutClick = {
                         // Detach Firestore listeners BEFORE Firebase signOut() to avoid PERMISSION_DENIED races
                         viewModel.detachCloudSync()
-                        signOutDualBridge(credentialManager = credentialManager, scope = scope)
+                        credentialManager?.let { cm ->
+                            signOutDualBridge(credentialManager = cm, scope = scope)
+                        } ?: runCatching { auth?.signOut() }
                     }
                 )
 

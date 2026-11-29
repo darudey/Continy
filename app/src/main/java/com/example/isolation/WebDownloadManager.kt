@@ -272,8 +272,8 @@ object WebDownloadSaver {
         bytes: ByteArray
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            require(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                "MediaStore.Downloads requires Android 10+"
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                throw IllegalStateException("MediaStore.Downloads requires Android 10+")
             }
             val resolver = context.contentResolver
             val values = ContentValues().apply {

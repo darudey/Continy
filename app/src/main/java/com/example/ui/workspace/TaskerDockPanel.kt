@@ -121,31 +121,40 @@ fun TaskerDockPanel(
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Mode Switcher: Single-Browser Auto-Continue vs Dual-Browser Auto-Relay 1⇄2
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        // Mode Switcher: Recessed Segmented Control (Auto-Continue vs Auto-Relay 1⇄2)
+        Surface(
+            shape = RoundedCornerShape(13.dp),
+            color = SurfaceContainerLowest,
+            border = BorderStroke(1.dp, OutlineDark.copy(alpha = 0.7f)),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            TaskerModePill(
-                label = TaskerMode.AUTO_CONTINUE.label,
-                icon = Icons.Filled.Autorenew,
-                selected = !isRelay,
-                accent = AmberSignal,
-                enabled = !tasker.isRunning,
-                onClick = { onSelectMode(TaskerMode.AUTO_CONTINUE) },
-                modifier = Modifier.weight(1f),
-                tag = "tasker_mode_auto_continue"
-            )
-            TaskerModePill(
-                label = TaskerMode.AUTO_RELAY.label,
-                icon = Icons.AutoMirrored.Filled.CompareArrows,
-                selected = isRelay,
-                accent = TealCyan,
-                enabled = !tasker.isRunning,
-                onClick = { onSelectMode(TaskerMode.AUTO_RELAY) },
-                modifier = Modifier.weight(1f),
-                tag = "tasker_mode_auto_relay"
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                TaskerModePill(
+                    label = TaskerMode.AUTO_CONTINUE.label,
+                    icon = Icons.Filled.Autorenew,
+                    selected = !isRelay,
+                    accent = AmberSignal,
+                    enabled = !tasker.isRunning,
+                    onClick = { onSelectMode(TaskerMode.AUTO_CONTINUE) },
+                    modifier = Modifier.weight(1f),
+                    tag = "tasker_mode_auto_continue"
+                )
+                TaskerModePill(
+                    label = TaskerMode.AUTO_RELAY.label,
+                    icon = Icons.AutoMirrored.Filled.CompareArrows,
+                    selected = isRelay,
+                    accent = TealCyan,
+                    enabled = !tasker.isRunning,
+                    onClick = { onSelectMode(TaskerMode.AUTO_RELAY) },
+                    modifier = Modifier.weight(1f),
+                    tag = "tasker_mode_auto_relay"
+                )
+            }
         }
 
         // Live FSM Status Banner (+ Relay Visual Pipeline when in Auto-Relay mode)
@@ -662,11 +671,12 @@ private fun TaskerModePill(
     tag: String
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = if (selected) accent.copy(alpha = 0.18f) else SurfaceContainer,
-        border = BorderStroke(1.dp, if (selected) accent else OutlineDark),
+        shape = RoundedCornerShape(9.dp),
+        color = if (selected) accent.copy(alpha = 0.18f) else Color.Transparent,
+        border = BorderStroke(1.dp, if (selected) accent.copy(alpha = 0.72f) else Color.Transparent),
         modifier = modifier
             .height(38.dp)
+            .clip(RoundedCornerShape(9.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(tag)
     ) {

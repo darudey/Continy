@@ -879,10 +879,20 @@ private fun SingleBrowserPane(
                 key(recreationGeneration) {
                     AndroidView(
                         factory = { ctx ->
-                            controller.attachWebView(profileId, ctx).also { wv ->
-                                if (wv.url.isNullOrBlank()) {
-                                    val targetUrl = controller.consumeInitialOrRecoveryUrl(profileId, initialUrl)
-                                    wv.loadUrl(targetUrl)
+                            runCatching {
+                                controller.attachWebView(profileId, ctx).also { wv ->
+                                    if (wv.url.isNullOrBlank()) {
+                                        val targetUrl = controller.consumeInitialOrRecoveryUrl(profileId, initialUrl)
+                                        wv.loadUrl(targetUrl)
+                                    }
+                                }
+                            }.getOrElse { err ->
+                                android.widget.TextView(ctx).apply {
+                                    text = "Unable to start Android System WebView for $label (${err.message ?: err.javaClass.simpleName}). Please update Android System WebView from Google Play and reopen DualBridge."
+                                    setTextColor(android.graphics.Color.parseColor("#CBD5E1"))
+                                    setBackgroundColor(android.graphics.Color.parseColor("#0B0F17"))
+                                    gravity = android.view.Gravity.CENTER
+                                    setPadding(36, 36, 36, 36)
                                 }
                             }
                         },

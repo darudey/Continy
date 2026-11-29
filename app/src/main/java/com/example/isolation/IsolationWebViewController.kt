@@ -312,18 +312,28 @@ class IsolationWebViewController(
     )
     val recreationGenerations: StateFlow<Map<ProfileId, Int>> = _recreationGenerations.asStateFlow()
 
+    private fun isMultiProfileSupported(): Boolean =
+        runCatching { WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) }.getOrDefault(false)
+
     fun inspectEnvironment(): EnvironmentInfo {
-        val pkg = WebViewCompat.getCurrentWebViewPackage(appContext)
+        val pkg = runCatching { WebViewCompat.getCurrentWebViewPackage(appContext) }.getOrNull()
         val pkgName = pkg?.packageName ?: "Unknown"
         val pkgVersion = pkg?.versionName ?: "Unknown"
-        val supported = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+        var probeError: String? = null
+        val supported = runCatching {
+            WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+        }.onFailure { err ->
+            probeError = err.message ?: err.javaClass.simpleName
+        }.getOrDefault(false)
 
-        val reason = if (!supported) {
-            "WebViewFeature.isFeatureSupported(MULTI_PROFILE) returned FALSE for $pkgName ($pkgVersion). " +
-                "AndroidX WebKit Multi-Profile requires an Android System WebView provider based on Chromium 122+. " +
-                "Isolation tests cannot pass without Multi-Profile support."
-        } else {
-            null
+        val reason = when {
+            probeError != null ->
+                "Unable to inspect System WebView provider ($pkgName $pkgVersion): $probeError. Update Android System WebView from Google Play."
+            !supported ->
+                "WebViewFeature.isFeatureSupported(MULTI_PROFILE) returned FALSE for $pkgName ($pkgVersion). " +
+                    "AndroidX WebKit Multi-Profile requires an Android System WebView provider based on Chromium 122+. " +
+                    "Isolation tests cannot pass without Multi-Profile support."
+            else -> null
         }
 
         return EnvironmentInfo(
@@ -391,7 +401,7 @@ class IsolationWebViewController(
      */
     fun getProfileCookieForHttpsUrl(id: ProfileId, url: String): String? {
         if (!url.startsWith("https://", ignoreCase = true)) return null
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return null
+        if (!isMultiProfileSupported()) return null
         return runCatching {
             ProfileStore.getInstance()
                 .getOrCreateProfile(id.profileName)
@@ -517,7 +527,7 @@ class IsolationWebViewController(
         }
 
         // Assign documented AndroidX WebKit Multi-Profile BEFORE loading any URL
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        if (isMultiProfileSupported()) {
             val assignResult = runCatching {
                 val store = ProfileStore.getInstance()
                 val profile = store.getOrCreateProfile(id.profileName)
@@ -632,7 +642,7 @@ class IsolationWebViewController(
                     setLayerType(if (useSoftwareLayer) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE, null)
                 }
                 // Keep popup bridge isolated inside the same Multi-Profile as its parent pane
-                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                if (isMultiProfileSupported()) {
                     runCatching {
                         val profile = ProfileStore.getInstance().getOrCreateProfile(id.profileName)
                         WebViewCompat.setProfile(popupBridge, id.profileName)
@@ -901,7 +911,7 @@ class IsolationWebViewController(
     }
 
     fun flushAllProfileCookiesSync() {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        if (!isMultiProfileSupported()) return
         ProfileId.entries.forEach { id ->
             runCatching {
                 ProfileStore.getInstance().getOrCreateProfile(id.profileName).cookieManager.flush()
@@ -990,7 +1000,7 @@ class IsolationWebViewController(
         val jsCookieCount = parsed.optInt("jsCookieCount", 0)
 
         // Count cookies in the profile's native CookieManager (count only — NEVER read/log secret values)
-        val nativeCookieCount = if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) && url.startsWith("https://")) {
+        val nativeCookieCount = if (isMultiProfileSupported() && url.startsWith("https://")) {
             withContext(Dispatchers.Main) {
                 runCatching {
                     val rawCookieHeader = ProfileStore.getInstance()
@@ -1132,7 +1142,7 @@ class IsolationWebViewController(
     }
 
     suspend fun flushProfileCookies(id: ProfileId) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return
+        if (!isMultiProfileSupported()) return
         withContext(Dispatchers.Main) {
             runCatching {
                 ProfileStore.getInstance().getOrCreateProfile(id.profileName).cookieManager.flush()
@@ -1147,7 +1157,7 @@ class IsolationWebViewController(
      * Returns pair(succeeded, detailMessage).
      */
     suspend fun clearProfileOnly(id: ProfileId): Pair<Boolean, String> {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        if (!isMultiProfileSupported()) {
             return false to "MULTI_PROFILE unavailable — refusing to clear global shared storage"
         }
 

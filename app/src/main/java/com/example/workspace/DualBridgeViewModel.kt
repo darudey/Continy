@@ -85,23 +85,36 @@ class DualBridgeViewModel(
         observeLocalData()
         observeNetworkAndService()
         viewModelScope.launch {
-            repository.ensureStarterPresets()
+            runCatching {
+                repository.ensureStarterPresets()
+            }.onFailure { err ->
+                Log.w(TAG, "Starter presets init warning", err)
+            }
         }
     }
 
     private fun restoreWorkspacePrefs() {
         viewModelScope.launch {
-            val saved = prefsStore.snapshotFlow.first()
+            val saved = runCatching {
+                prefsStore.snapshotFlow.first()
+            }.onFailure { err ->
+                Log.w(TAG, "Workspace preferences restore warning", err)
+            }.getOrNull()
+
             _uiState.update { state ->
-                state.copy(
-                    splitRatio = saved.splitRatio,
-                    splitLayoutMode = SplitLayoutMode.fromStorageKey(saved.splitLayoutModeKey),
-                    keepScreenAwake = saved.keepScreenAwake,
-                    savedUrlA = saved.lastUrlA,
-                    savedUrlB = saved.lastUrlB,
-                    hasCompletedPhoneSetup = saved.phoneSetupCompleted,
-                    prefsRestored = true
-                )
+                if (saved != null) {
+                    state.copy(
+                        splitRatio = saved.splitRatio,
+                        splitLayoutMode = SplitLayoutMode.fromStorageKey(saved.splitLayoutModeKey),
+                        keepScreenAwake = saved.keepScreenAwake,
+                        savedUrlA = saved.lastUrlA,
+                        savedUrlB = saved.lastUrlB,
+                        hasCompletedPhoneSetup = saved.phoneSetupCompleted,
+                        prefsRestored = true
+                    )
+                } else {
+                    state.copy(prefsRestored = true)
+                }
             }
         }
     }
@@ -147,23 +160,29 @@ class DualBridgeViewModel(
 
     private fun observeLocalData() {
         viewModelScope.launch {
-            repository.localPresets.collectLatest { list ->
-                _uiState.update { it.copy(presets = list) }
-            }
-        }
-        viewModelScope.launch {
-            repository.localHistory.collectLatest { list ->
-                _uiState.update { it.copy(history = list) }
-            }
-        }
-        viewModelScope.launch {
-            repository.observeRecoverableCheckpoint().collectLatest { cp ->
-                // Only surface recovery banner when tasker is NOT currently running in-memory
-                _uiState.update { state ->
-                    val shouldShow = cp != null && !state.tasker.isRunning && state.tasker.activeTaskId != cp.id
-                    state.copy(recoverableCheckpoint = if (shouldShow) cp else null)
+            repository.localPresets
+                .catch { err -> Log.w(TAG, "Local presets observer warning", err) }
+                .collectLatest { list ->
+                    _uiState.update { it.copy(presets = list) }
                 }
-            }
+        }
+        viewModelScope.launch {
+            repository.localHistory
+                .catch { err -> Log.w(TAG, "Local history observer warning", err) }
+                .collectLatest { list ->
+                    _uiState.update { it.copy(history = list) }
+                }
+        }
+        viewModelScope.launch {
+            repository.observeRecoverableCheckpoint()
+                .catch { err -> Log.w(TAG, "Local checkpoint observer warning", err) }
+                .collectLatest { cp ->
+                    // Only surface recovery banner when tasker is NOT currently running in-memory
+                    _uiState.update { state ->
+                        val shouldShow = cp != null && !state.tasker.isRunning && state.tasker.activeTaskId != cp.id
+                        state.copy(recoverableCheckpoint = if (shouldShow) cp else null)
+                    }
+                }
         }
     }
 

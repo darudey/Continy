@@ -12,8 +12,13 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -48,6 +53,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Autorenew
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.CloudSync
@@ -89,6 +96,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
@@ -655,19 +663,37 @@ fun DualBridgeWorkspaceScreen(
                 state.activeDockTab == WorkspaceDockTab.TASKER -> AmberSignal
                 else -> TealCyan
             }
-            Surface(
-                shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomStart = 10.dp, bottomEnd = 10.dp),
-                color = SurfaceContainerLow,
-                border = BorderStroke(
-                    1.dp,
-                    if (state.tasker.isRunning) dockAccent.copy(alpha = 0.72f) else OutlineDark.copy(alpha = 0.85f)
+            val animatedDockBorder by animateColorAsState(
+                targetValue = if (state.tasker.isRunning) dockAccent.copy(alpha = 0.72f) else OutlineDark.copy(alpha = 0.75f),
+                animationSpec = tween(220),
+                label = "dockBorderColor"
+            )
+            val chevronRotation by animateFloatAsState(
+                targetValue = if (state.isDockExpanded) 180f else 0f,
+                animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                label = "dockChevronRotation"
+            )
+            val dockPulseTransition = rememberInfiniteTransition(label = "dockLivePulse")
+            val liveDotAlpha by dockPulseTransition.animateFloat(
+                initialValue = 0.35f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 750),
+                    repeatMode = RepeatMode.Reverse
                 ),
+                label = "dockLiveDotAlpha"
+            )
+
+            Surface(
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 12.dp, bottomEnd = 12.dp),
+                color = SurfaceContainerLow,
+                border = BorderStroke(1.dp, animatedDockBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .onFocusChanged { dockHasInputFocus = it.hasFocus }
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    // Subtle accent top sheen + tactile grip handle
+                    // Subtle accent top sheen
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -676,58 +702,197 @@ fun DualBridgeWorkspaceScreen(
                                 brush = Brush.horizontalGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        dockAccent.copy(alpha = 0.75f),
+                                        dockAccent.copy(alpha = 0.85f),
                                         Color.Transparent
                                     )
                                 )
                             )
                     )
 
-                    // Dock Header Bar (always accessible even in Full-Screen mode)
-                    Column(
+                    // Top Grip Strip: quick 1-tap bridge pills (when collapsed), dead-center grabber, rotating expand toggle
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable(onClick = viewModel::toggleDockExpanded)
-                            .padding(top = 5.dp, bottom = 6.dp, start = 10.dp, end = 10.dp)
-                            .testTag("dock_toggle_header"),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("dock_toggle_header")
                     ) {
+                        // Left slot: quick-bridge pills while collapsed, or live status indicator while expanded
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier.align(Alignment.CenterStart)
+                        ) {
+                            if (!state.isDockExpanded) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = ElectricCobalt.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, ElectricCobalt.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .clickable {
+                                            viewModel.bridgeOneTap(ProfileId.PROFILE_A, ProfileId.PROFILE_B, true)
+                                        }
+                                        .testTag("collapsed_bridge_1_to_2")
+                                ) {
+                                    Text(
+                                        text = "1 → 2",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ElectricCobalt,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = TealCyan.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, TealCyan.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .clickable {
+                                            viewModel.bridgeOneTap(ProfileId.PROFILE_B, ProfileId.PROFILE_A, true)
+                                        }
+                                        .testTag("collapsed_bridge_2_to_1")
+                                ) {
+                                    Text(
+                                        text = "2 → 1",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TealCyan,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
+                                }
+                            } else if (state.tasker.isRunning) {
+                                val liveAccent = if (state.tasker.mode == TaskerMode.AUTO_RELAY) TealCyan else AmberSignal
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .clip(CircleShape)
+                                            .background(liveAccent)
+                                            .alpha(liveDotAlpha)
+                                    )
+                                    Text(
+                                        text = if (state.tasker.mode == TaskerMode.AUTO_RELAY) {
+                                            "Relay ${state.tasker.batchesSent}/${state.tasker.maxBatches}"
+                                        } else {
+                                            "Auto ${state.tasker.batchesSent}/${state.tasker.maxBatches}"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = liveAccent
+                                    )
+                                }
+                            }
+                        }
+
+                        // Dead-center tactile grab handle
                         Box(
                             modifier = Modifier
-                                .width(32.dp)
-                                .height(3.dp)
+                                .align(Alignment.Center)
+                                .width(38.dp)
+                                .height(4.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(OutlineDark.copy(alpha = 0.9f))
-                        )
-                        Spacer(modifier = Modifier.height(5.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                WorkspaceDockTab.entries.forEach { tab ->
-                                    val selected = state.isDockExpanded && state.activeDockTab == tab
-                                    val accent = when (tab) {
-                                        WorkspaceDockTab.BRIDGE -> ElectricCobalt
-                                        WorkspaceDockTab.TASKER -> if (state.tasker.mode == TaskerMode.AUTO_RELAY) TealCyan else AmberSignal
-                                        WorkspaceDockTab.PRESETS -> TealCyan
+                                .background(
+                                    if (state.isDockExpanded || state.tasker.isRunning) {
+                                        dockAccent.copy(alpha = 0.7f)
+                                    } else {
+                                        OutlineDark.copy(alpha = 0.95f)
                                     }
-                                    Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (selected) accent.copy(alpha = 0.22f) else SurfaceContainer,
-                                        border = BorderStroke(1.dp, if (selected) accent else OutlineDark.copy(alpha = 0.7f)),
-                                        modifier = Modifier
-                                            .clickable { viewModel.selectDockTab(tab) }
-                                            .testTag("dock_tab_${tab.name.lowercase()}")
-                                    ) {
+                                )
+                        )
+
+                        // Right slot: crisp circular expand/collapse chevron badge
+                        Surface(
+                            shape = CircleShape,
+                            color = SurfaceContainer,
+                            border = BorderStroke(1.dp, OutlineDark.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .size(26.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.ExpandLess,
+                                    contentDescription = if (state.isDockExpanded) "Collapse dock" else "Expand dock",
+                                    tint = if (state.isDockExpanded) dockAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .rotate(chevronRotation)
+                                )
+                            }
+                        }
+                    }
+
+                    // Centered Equal-Space Segmented Tab Bar: Bridge | Tasker | Presets
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = SurfaceContainerLowest,
+                        border = BorderStroke(1.dp, OutlineDark.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 10.dp, bottom = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            WorkspaceDockTab.entries.forEach { tab ->
+                                val selected = state.isDockExpanded && state.activeDockTab == tab
+                                val accent = when (tab) {
+                                    WorkspaceDockTab.BRIDGE -> ElectricCobalt
+                                    WorkspaceDockTab.TASKER -> if (state.tasker.mode == TaskerMode.AUTO_RELAY) TealCyan else AmberSignal
+                                    WorkspaceDockTab.PRESETS -> TealCyan
+                                }
+                                val tabIcon = when (tab) {
+                                    WorkspaceDockTab.BRIDGE -> Icons.AutoMirrored.Filled.CompareArrows
+                                    WorkspaceDockTab.TASKER -> Icons.Filled.Autorenew
+                                    WorkspaceDockTab.PRESETS -> Icons.Filled.AutoAwesome
+                                }
+                                val tabBg by animateColorAsState(
+                                    targetValue = if (selected) accent.copy(alpha = 0.18f) else Color.Transparent,
+                                    animationSpec = tween(180),
+                                    label = "dockTabBg_${tab.name}"
+                                )
+                                val tabBorder by animateColorAsState(
+                                    targetValue = if (selected) accent.copy(alpha = 0.68f) else Color.Transparent,
+                                    animationSpec = tween(180),
+                                    label = "dockTabBorder_${tab.name}"
+                                )
+                                val tabContentColor by animateColorAsState(
+                                    targetValue = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    animationSpec = tween(180),
+                                    label = "dockTabContent_${tab.name}"
+                                )
+
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = tabBg,
+                                    border = BorderStroke(1.dp, tabBorder),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(42.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            if (selected) {
+                                                viewModel.toggleDockExpanded()
+                                            } else {
+                                                viewModel.selectDockTab(tab)
+                                            }
+                                        }
+                                        .testTag("dock_tab_${tab.name.lowercase()}")
+                                ) {
+                                    Box(modifier = Modifier.fillMaxSize()) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
+                                            modifier = Modifier
+                                                .align(Alignment.Center)
+                                                .padding(horizontal = 6.dp)
                                         ) {
                                             if (tab == WorkspaceDockTab.TASKER && state.tasker.isRunning) {
                                                 Box(
@@ -735,68 +900,38 @@ fun DualBridgeWorkspaceScreen(
                                                         .size(7.dp)
                                                         .clip(CircleShape)
                                                         .background(accent)
+                                                        .alpha(liveDotAlpha)
+                                                )
+                                            } else {
+                                                Icon(
+                                                    imageVector = tabIcon,
+                                                    contentDescription = null,
+                                                    tint = tabContentColor,
+                                                    modifier = Modifier.size(15.dp)
                                                 )
                                             }
                                             Text(
                                                 text = tab.label,
-                                                style = MaterialTheme.typography.labelSmall,
+                                                style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                                color = tabContentColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (selected) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomCenter)
+                                                    .padding(bottom = 2.dp)
+                                                    .width(22.dp)
+                                                    .height(2.5.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(accent)
                                             )
                                         }
                                     }
                                 }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (!state.isDockExpanded) {
-                                    // Ultra-fast bridge pills when dock is collapsed
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = ElectricCobalt.copy(alpha = 0.18f),
-                                        border = BorderStroke(1.dp, ElectricCobalt.copy(alpha = 0.45f)),
-                                        modifier = Modifier
-                                            .clickable {
-                                                viewModel.bridgeOneTap(ProfileId.PROFILE_A, ProfileId.PROFILE_B, true)
-                                            }
-                                            .testTag("collapsed_bridge_1_to_2")
-                                    ) {
-                                        Text(
-                                            text = "1→2",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = ElectricCobalt,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = TealCyan.copy(alpha = 0.18f),
-                                        border = BorderStroke(1.dp, TealCyan.copy(alpha = 0.45f)),
-                                        modifier = Modifier
-                                            .clickable {
-                                                viewModel.bridgeOneTap(ProfileId.PROFILE_B, ProfileId.PROFILE_A, true)
-                                            }
-                                            .testTag("collapsed_bridge_2_to_1")
-                                    ) {
-                                        Text(
-                                            text = "2→1",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = TealCyan,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                                Icon(
-                                    imageVector = if (state.isDockExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
-                                    contentDescription = if (state.isDockExpanded) "Collapse dock" else "Expand dock",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
-                                )
                             }
                         }
                     }

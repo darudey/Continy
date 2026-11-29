@@ -24,13 +24,24 @@ import kotlinx.coroutines.tasks.await
  * Strictly initializes Firestore with R.string.firestore_database_id (NEVER default instance).
  */
 class DualBridgeCloudRepository(
-    private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val dbProvider: () -> FirebaseFirestore,
+    private val authProvider: () -> FirebaseAuth = { Firebase.auth }
 ) {
+    private val db: FirebaseFirestore by lazy { dbProvider() }
+    private val auth: FirebaseAuth by lazy { authProvider() }
+
+    constructor(db: FirebaseFirestore, auth: FirebaseAuth = Firebase.auth) : this(
+        dbProvider = { db },
+        authProvider = { auth }
+    )
+
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        dbProvider = {
+            FirebaseFirestore.getInstance(
+                context.applicationContext.getString(R.string.firestore_database_id)
+            )
+        },
+        authProvider = { Firebase.auth }
     )
 
     private fun requireUserId(expectedUserId: String? = null): String {

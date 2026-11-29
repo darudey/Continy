@@ -23,7 +23,7 @@ import java.util.UUID
  */
 class DualBridgeRepository(
     private val dao: DualBridgeDao,
-    private val cloud: DualBridgeCloudRepository
+    private val cloud: DualBridgeCloudRepository?
 ) {
     @Volatile
     private var activeUserId: String? = null
@@ -49,17 +49,17 @@ class DualBridgeRepository(
 
     fun observeCloudPresets(userId: String?): Flow<List<PromptPresetDoc>> {
         val uid = userId?.takeIf { it.isNotBlank() } ?: return emptyFlow()
-        return cloud.observePresets(uid)
+        return cloud?.observePresets(uid) ?: emptyFlow()
     }
 
     fun observeCloudHistory(userId: String?): Flow<List<BridgeHistoryDoc>> {
         val uid = userId?.takeIf { it.isNotBlank() } ?: return emptyFlow()
-        return cloud.observeHistory(uid)
+        return cloud?.observeHistory(uid) ?: emptyFlow()
     }
 
     fun observeCloudTasks(userId: String?): Flow<List<TaskCheckpointDoc>> {
         val uid = userId?.takeIf { it.isNotBlank() } ?: return emptyFlow()
-        return cloud.observeTasks(uid)
+        return cloud?.observeTasks(uid) ?: emptyFlow()
     }
 
     suspend fun ensureStarterPresets() {
@@ -77,7 +77,7 @@ class DualBridgeRepository(
             // Track only IDs confirmed in Firestore snapshots so staggered uploads never look deleted.
             val localOnly = dao.getAllPresetsOnce().filter { it.id !in cloudIds }
             for (local in localOnly) {
-                cloud.createPreset(
+                cloud?.createPreset(
                     userId = uid,
                     presetId = local.id,
                     title = local.title,
@@ -120,7 +120,7 @@ class DualBridgeRepository(
             // First live snapshot after sign-in: upload recent local-only history entries to cloud
             val localOnly = dao.getRecentHistoryOnce().filter { it.id !in cloudIds }
             for (local in localOnly) {
-                cloud.addHistoryEntry(
+                cloud?.addHistoryEntry(
                     userId = uid,
                     entryId = local.id,
                     direction = BridgeDirection.safeFrom(local.direction).name,
@@ -176,13 +176,14 @@ class DualBridgeRepository(
         dao.upsertPreset(entity)
 
         val uid = activeUserId ?: return Result.success(false)
+        val cloudRepo = cloud ?: return Result.success(false)
         val cloudResult = if (existingId != null) {
-            cloud.updatePreset(uid, id, cleanTitle, category.name, cleanPrompt)
+            cloudRepo.updatePreset(uid, id, cleanTitle, category.name, cleanPrompt)
                 .recoverCatching {
-                    cloud.createPreset(uid, id, cleanTitle, category.name, cleanPrompt).getOrThrow()
+                    cloudRepo.createPreset(uid, id, cleanTitle, category.name, cleanPrompt).getOrThrow()
                 }
         } else {
-            cloud.createPreset(uid, id, cleanTitle, category.name, cleanPrompt)
+            cloudRepo.createPreset(uid, id, cleanTitle, category.name, cleanPrompt)
         }
         return cloudResult.map { true }
     }
@@ -191,7 +192,7 @@ class DualBridgeRepository(
         dao.deletePreset(presetId)
         knownCloudPresetIds.remove(presetId)
         val uid = activeUserId ?: return Result.success(Unit)
-        return cloud.deletePreset(uid, presetId)
+        return cloud?.deletePreset(uid, presetId) ?: Result.success(Unit)
     }
 
     suspend fun recordBridgeHistory(
@@ -210,20 +211,20 @@ class DualBridgeRepository(
         dao.upsertHistory(entity)
 
         val uid = activeUserId ?: return Result.success(Unit)
-        return cloud.addHistoryEntry(
+        return cloud?.addHistoryEntry(
             userId = uid,
             entryId = id,
             direction = direction.name,
             previewText = preview,
             charCount = text.length
-        )
+        ) ?: Result.success(Unit)
     }
 
     suspend fun deleteHistory(entryId: String): Result<Unit> {
         dao.deleteHistory(entryId)
         knownCloudHistoryIds.remove(entryId)
         val uid = activeUserId ?: return Result.success(Unit)
-        return cloud.deleteHistoryEntry(uid, entryId)
+        return cloud?.deleteHistoryEntry(uid, entryId) ?: Result.success(Unit)
     }
 
     suspend fun createTaskCheckpoint(
@@ -252,7 +253,7 @@ class DualBridgeRepository(
         dao.upsertCheckpoint(entity)
 
         val uid = activeUserId ?: return Result.success(Unit)
-        return cloud.createTaskCheckpoint(
+        return cloud?.createTaskCheckpoint(
             userId = uid,
             taskId = taskId,
             targetProfile = targetProfile,
@@ -263,7 +264,7 @@ class DualBridgeRepository(
             maxBatches = maxBatches,
             lastResponseHash = lastResponseHash,
             stopReason = stopReason
-        )
+        ) ?: Result.success(Unit)
     }
 
     suspend fun updateTaskCheckpoint(
@@ -286,14 +287,14 @@ class DualBridgeRepository(
             )
         }
         val uid = activeUserId ?: return Result.success(Unit)
-        return cloud.updateTaskCheckpoint(
+        return cloud?.updateTaskCheckpoint(
             userId = uid,
             taskId = taskId,
             status = status.name,
             batchesSent = batchesSent,
             lastResponseHash = lastResponseHash,
             stopReason = stopReason
-        )
+        ) ?: Result.success(Unit)
     }
 
     suspend fun dismissCheckpoint(taskId: String) {

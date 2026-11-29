@@ -1,9 +1,11 @@
 package com.example.ui.workspace
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
@@ -440,30 +443,38 @@ private fun CompactBridgeChipButton(
     tag: String
 ) {
     Surface(
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(12.dp),
         color = if (enabled) SurfaceContainerHigh else SurfaceContainer,
-        border = BorderStroke(1.dp, if (enabled) accent.copy(alpha = 0.45f) else OutlineDark.copy(alpha = 0.4f)),
+        border = BorderStroke(1.dp, if (enabled) accent.copy(alpha = 0.42f) else OutlineDark.copy(alpha = 0.38f)),
         modifier = modifier
             .height(44.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(tag)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 6.dp)
+            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+            modifier = Modifier.padding(horizontal = 8.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (enabled) accent else accent.copy(alpha = 0.35f),
-                modifier = Modifier.size(13.dp)
-            )
-            Spacer(Modifier.size(4.dp))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (enabled) accent.copy(alpha = 0.16f) else Color.Transparent)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (enabled) accent else accent.copy(alpha = 0.35f),
+                    modifier = Modifier.size(14.dp)
+                )
+            }
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (enabled) FontWeight.Medium else FontWeight.Normal,
+                fontWeight = if (enabled) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

@@ -245,8 +245,8 @@ class TaskerForegroundService : Service() {
  * Lightweight ConnectivityManager observer so Auto-Continuation pauses safely when offline.
  */
 class NetworkConnectivityMonitor(context: Context) {
-    private val connectivityManager =
-        context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    private val connectivityManager: ConnectivityManager? =
+        context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
 
     private val _isOnline = MutableStateFlow(checkCurrentlyOnline())
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
@@ -261,7 +261,9 @@ class NetworkConnectivityMonitor(context: Context) {
         }
 
         override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            _isOnline.value = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            _isOnline.value = runCatching {
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }.getOrDefault(true)
         }
     }
 
@@ -269,23 +271,28 @@ class NetworkConnectivityMonitor(context: Context) {
 
     fun start() {
         if (registered) return
+        val cm = connectivityManager ?: return
         runCatching {
-            connectivityManager.registerDefaultNetworkCallback(callback)
+            cm.registerDefaultNetworkCallback(callback)
             registered = true
         }
     }
 
     fun stop() {
         if (!registered) return
+        val cm = connectivityManager
         runCatching {
-            connectivityManager.unregisterNetworkCallback(callback)
+            cm?.unregisterNetworkCallback(callback)
         }
         registered = false
     }
 
     private fun checkCurrentlyOnline(): Boolean {
-        val network = connectivityManager.activeNetwork ?: return false
-        val caps = connectivityManager.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val cm = connectivityManager ?: return true
+        return runCatching {
+            val network = cm.activeNetwork ?: return@runCatching false
+            val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(true)
     }
 }

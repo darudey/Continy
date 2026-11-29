@@ -53,6 +53,54 @@ data class BrowserControlState(
 )
 
 /**
+ * Selects hardware-accelerated WebView rendering on real physical Android phones for smooth
+ * scrolling and lower memory overhead, while falling back to software layers on emulators
+ * where headless GPU/rendernode drivers can crash WebView renderers.
+ */
+object WebViewRenderPolicy {
+    fun shouldUseSoftwareLayer(
+        fingerprint: String,
+        hardware: String,
+        model: String,
+        product: String,
+        brand: String,
+        manufacturer: String
+    ): Boolean {
+        val fp = fingerprint.lowercase()
+        val hw = hardware.lowercase()
+        val mdl = model.lowercase()
+        val prod = product.lowercase()
+        val br = brand.lowercase()
+        val mfr = manufacturer.lowercase()
+
+        return fp.startsWith("generic") ||
+            fp.contains("emulator") ||
+            fp.contains("test-keys") && (hw.contains("ranchu") || hw.contains("goldfish") || hw.contains("cutf")) ||
+            hw.contains("goldfish") ||
+            hw.contains("ranchu") ||
+            hw.contains("cutf") ||
+            hw.contains("vbox86") ||
+            mdl.contains("emulator") ||
+            mdl.contains("android sdk built for") ||
+            mdl.contains("cuttlefish") ||
+            prod.contains("sdk_gphone") ||
+            prod.contains("emulator") ||
+            prod.contains("vbox86p") ||
+            prod.contains("aosp_cf_") ||
+            (br.startsWith("generic") && mfr.contains("genymotion"))
+    }
+
+    fun isEmulatorEnvironment(): Boolean = shouldUseSoftwareLayer(
+        fingerprint = Build.FINGERPRINT.orEmpty(),
+        hardware = Build.HARDWARE.orEmpty(),
+        model = Build.MODEL.orEmpty(),
+        product = Build.PRODUCT.orEmpty(),
+        brand = Build.BRAND.orEmpty(),
+        manufacturer = Build.MANUFACTURER.orEmpty()
+    )
+}
+
+/**
  * Manages two independent Android WebViews bound to Profile A and Profile B via documented
  * AndroidX WebKit Multi-Profile APIs (ProfileStore + WebViewCompat.setProfile).
  * Never silently falls back to shared WebViews claiming isolation.
@@ -184,14 +232,14 @@ class IsolationWebViewController(
     @SuppressLint("SetJavaScriptEnabled")
     private fun buildWebView(id: ProfileId): WebView {
         val wrapper = contextWrappers.getOrPut(id) { MutableContextWrapper(appContext) }
+        val useSoftwareLayer = WebViewRenderPolicy.isEmulatorEnvironment()
         val webView = WebView(wrapper).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            // Software layer avoids GPU/rendernode renderer crashes in virtualized/headless emulators
-            // while preserving full JS, Cookie, LocalStorage, IndexedDB, and Multi-Profile behavior.
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            // Use hardware rendering on physical phones; keep software fallback on emulators.
+            setLayerType(if (useSoftwareLayer) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE, null)
         }
 
         // Assign documented AndroidX WebKit Multi-Profile BEFORE loading any URL
@@ -271,7 +319,7 @@ class IsolationWebViewController(
                 val parentWebView = view ?: return false
                 val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
                 val popupBridge = WebView(parentWebView.context).apply {
-                    setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                    setLayerType(if (useSoftwareLayer) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE, null)
                 }
                 var destroyed = false
                 lateinit var cleanupRunnable: Runnable

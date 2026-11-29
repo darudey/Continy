@@ -369,6 +369,69 @@ class IsolationEvaluatorTest {
         assertFalse(com.example.data.local.WorkspaceUrlPolicy.shouldPersistUrl("about:blank"))
         assertFalse(com.example.data.local.WorkspaceUrlPolicy.shouldPersistUrl(null))
     }
+
+    @Test
+    fun phoneReadinessStatus_countsCoreChecksAndValidatesStartSites() {
+        val partial = com.example.setup.PhoneReadinessStatus(
+            notificationsAllowed = true,
+            needsRuntimeNotificationPermission = false,
+            batteryUnrestricted = false,
+            webViewMultiProfileReady = true,
+            webViewVersion = "130.0"
+        )
+        assertEquals(2, partial.completedCoreChecks)
+        assertEquals(3, partial.totalCoreChecks)
+        assertTrue(partial.hasPendingRecommendations)
+
+        val ready = partial.copy(batteryUnrestricted = true)
+        assertEquals(3, ready.completedCoreChecks)
+        assertFalse(ready.hasPendingRecommendations)
+
+        assertEquals(null, com.example.setup.SetupStartSite.LAUNCHPAD.url)
+        com.example.setup.SetupStartSite.entries
+            .filter { it != com.example.setup.SetupStartSite.LAUNCHPAD }
+            .forEach { site ->
+                assertTrue(
+                    "Expected ${site.label} URL to pass WorkspaceUrlPolicy",
+                    com.example.data.local.WorkspaceUrlPolicy.shouldPersistUrl(site.url)
+                )
+            }
+    }
+
+    @Test
+    fun renderPolicyAndSiteAdapters_matchPhysicalPhonesEmulatorsAndNewAiSites() {
+        // Real physical phone should use hardware rendering (software = false)
+        assertFalse(
+            com.example.isolation.WebViewRenderPolicy.shouldUseSoftwareLayer(
+                fingerprint = "google/husky/husky:15/AP3A.241005.015/12366759:user/release-keys",
+                hardware = "husky",
+                model = "Pixel 8 Pro",
+                product = "husky",
+                brand = "google",
+                manufacturer = "Google"
+            )
+        )
+        // Android emulator / cuttlefish should keep software layer fallback (software = true)
+        assertTrue(
+            com.example.isolation.WebViewRenderPolicy.shouldUseSoftwareLayer(
+                fingerprint = "google/sdk_gphone64_x86_64/emu64xa:15/AE3A/123:userdebug/dev-keys",
+                hardware = "ranchu",
+                model = "sdk_gphone64_x86_64",
+                product = "sdk_gphone64_x86_64",
+                brand = "google",
+                manufacturer = "Google"
+            )
+        )
+
+        assertEquals(
+            com.example.isolation.DomSiteAdapter.DEEPSEEK,
+            com.example.isolation.DomSiteAdapter.fromUrl("https://chat.deepseek.com/")
+        )
+        assertEquals(
+            com.example.isolation.DomSiteAdapter.PERPLEXITY,
+            com.example.isolation.DomSiteAdapter.fromUrl("https://www.perplexity.ai/search/123")
+        )
+    }
 }
 
 

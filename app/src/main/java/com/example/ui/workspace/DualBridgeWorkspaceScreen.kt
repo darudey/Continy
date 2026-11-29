@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -61,6 +62,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -68,6 +70,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -84,10 +87,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.PresetCategory
 import com.example.engine.TaskerMode
 import com.example.isolation.ProfileId
+import com.example.setup.PhoneSetupChecker
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberSignal
 import com.example.ui.theme.CoralError
@@ -117,11 +124,35 @@ fun DualBridgeWorkspaceScreen(
     onSignOutClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val generations by viewModel.recreationGenerations.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var showAccountMenu by remember { mutableStateOf(false) }
     var showCloudSyncDialog by remember { mutableStateOf(false) }
+    var phoneReadiness by remember(state.environment) {
+        mutableStateOf(
+            PhoneSetupChecker.inspect(
+                context = context,
+                webViewMultiProfileReady = state.environment?.multiProfileAvailable == true,
+                webViewVersion = state.environment?.webViewVersion.orEmpty()
+            )
+        )
+    }
+
+    DisposableEffect(lifecycleOwner, state.environment) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                phoneReadiness = PhoneSetupChecker.inspect(
+                    context = context,
+                    webViewMultiProfileReady = state.environment?.multiProfileAvailable == true,
+                    webViewVersion = state.environment?.webViewVersion.orEmpty()
+                )
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(isSignedIn) {
         if (isSignedIn) {
@@ -167,6 +198,7 @@ fun DualBridgeWorkspaceScreen(
                 isSignedIn = isSignedIn,
                 cloudSyncStatus = state.cloudSyncStatus,
                 keepScreenAwake = state.keepScreenAwake,
+                phoneSetupNeedsAttention = phoneReadiness.hasPendingRecommendations,
                 taskerRunning = state.tasker.isRunning,
                 taskerBadgeText = if (state.tasker.mode == TaskerMode.AUTO_RELAY) {
                     "RELAY ${state.tasker.batchesSent}/${state.tasker.maxBatches}"
@@ -178,6 +210,11 @@ fun DualBridgeWorkspaceScreen(
                 showAccountMenu = showAccountMenu,
                 onToggleKeepAwake = viewModel::toggleKeepScreenAwake,
                 onOpenDiagnostics = {
+                    phoneReadiness = PhoneSetupChecker.inspect(
+                        context = context,
+                        webViewMultiProfileReady = state.environment?.multiProfileAvailable == true,
+                        webViewVersion = state.environment?.webViewVersion.orEmpty()
+                    )
                     viewModel.probeBothBrowsers()
                     viewModel.setDiagnosticsSheetVisible(true)
                 },
@@ -609,6 +646,42 @@ fun DualBridgeWorkspaceScreen(
                         value = if (isSignedIn) "Local Room + Firestore (${state.cloudSyncStatus})" else "Local Room Only (Sign in anytime for Cloud Sync)",
                         ok = state.isOnline
                     )
+                    DiagnosticRow(
+                        label = "Phone Continuous Work",
+                        value = "Notifications ${if (phoneReadiness.notificationsAllowed) "On" else "Off"} • Battery ${if (phoneReadiness.batteryUnrestricted) "Unrestricted" else "Optimized"}",
+                        ok = phoneReadiness.notificationsAllowed && phoneReadiness.batteryUnrestricted
+                    )
+                    OutlinedButton(
+                        onClick = viewModel::openPhoneSetup,
+                        border = BorderStroke(
+                            1.dp,
+                            if (phoneReadiness.hasPendingRecommendations) AmberSignal.copy(alpha = 0.75f)
+                            else ElectricCobalt.copy(alpha = 0.6f)
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .height(44.dp)
+                            .testTag("open_phone_setup_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = null,
+                            tint = if (phoneReadiness.hasPendingRecommendations) AmberSignal else ElectricCobalt,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            text = if (phoneReadiness.hasPendingRecommendations) {
+                                "Finish Phone Setup"
+                            } else {
+                                "Open Phone Setup"
+                            },
+                            color = if (phoneReadiness.hasPendingRecommendations) AmberSignal else ElectricCobalt,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             },
             confirmButton = {
@@ -704,6 +777,7 @@ private fun WorkspaceTopBar(
     isSignedIn: Boolean,
     cloudSyncStatus: String,
     keepScreenAwake: Boolean,
+    phoneSetupNeedsAttention: Boolean,
     taskerRunning: Boolean,
     taskerBadgeText: String,
     taskerIsRelay: Boolean,
@@ -806,12 +880,23 @@ private fun WorkspaceTopBar(
                     onClick = onOpenDiagnostics,
                     modifier = Modifier.testTag("diagnostics_health_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.VerifiedUser,
-                        contentDescription = "Profile & Bridge Health",
-                        tint = ElectricCobalt,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Box {
+                        Icon(
+                            imageVector = Icons.Outlined.VerifiedUser,
+                            contentDescription = "Profile, Phone Setup & Bridge Health",
+                            tint = ElectricCobalt,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        if (phoneSetupNeedsAttention) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .align(Alignment.TopEnd)
+                                    .clip(CircleShape)
+                                    .background(AmberSignal)
+                            )
+                        }
+                    }
                 }
 
                 if (!isSignedIn) {

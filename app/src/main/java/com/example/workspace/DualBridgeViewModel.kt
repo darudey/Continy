@@ -98,6 +98,7 @@ class DualBridgeViewModel(
                     keepScreenAwake = saved.keepScreenAwake,
                     savedUrlA = saved.lastUrlA,
                     savedUrlB = saved.lastUrlB,
+                    hasCompletedPhoneSetup = saved.phoneSetupCompleted,
                     prefsRestored = true
                 )
             }
@@ -339,6 +340,59 @@ class DualBridgeViewModel(
         }
         viewModelScope.launch {
             prefsStore.saveKeepScreenAwake(next)
+        }
+    }
+
+    fun setKeepScreenAwake(enabled: Boolean) {
+        _uiState.update { it.copy(keepScreenAwake = enabled) }
+        viewModelScope.launch {
+            prefsStore.saveKeepScreenAwake(enabled)
+        }
+    }
+
+    fun openPhoneSetup() {
+        _uiState.update {
+            it.copy(
+                showDiagnosticsSheet = false,
+                showPhoneSetupOverlay = true
+            )
+        }
+    }
+
+    fun dismissPhoneSetupOverlay() {
+        val wasFirstLaunch = !_uiState.value.hasCompletedPhoneSetup
+        _uiState.update {
+            it.copy(
+                hasCompletedPhoneSetup = true,
+                showPhoneSetupOverlay = false
+            )
+        }
+        if (wasFirstLaunch) {
+            viewModelScope.launch {
+                prefsStore.savePhoneSetupCompleted(true)
+            }
+        }
+    }
+
+    fun completePhoneSetup(startUrlA: String?, startUrlB: String?) {
+        val cleanA = startUrlA?.takeIf { com.example.data.local.WorkspaceUrlPolicy.shouldPersistUrl(it) }
+        val cleanB = startUrlB?.takeIf { com.example.data.local.WorkspaceUrlPolicy.shouldPersistUrl(it) }
+        val wasFirstLaunch = !_uiState.value.hasCompletedPhoneSetup
+
+        _uiState.update { state ->
+            state.copy(
+                savedUrlA = if (wasFirstLaunch) cleanA ?: state.savedUrlA else state.savedUrlA,
+                savedUrlB = if (wasFirstLaunch) cleanB ?: state.savedUrlB else state.savedUrlB,
+                hasCompletedPhoneSetup = true,
+                showPhoneSetupOverlay = false
+            )
+        }
+        viewModelScope.launch {
+            prefsStore.savePhoneSetupCompleted(true)
+            if (wasFirstLaunch) {
+                if (cleanA != null) prefsStore.saveBrowserUrl(ProfileId.PROFILE_A, cleanA)
+                if (cleanB != null) prefsStore.saveBrowserUrl(ProfileId.PROFILE_B, cleanB)
+            }
         }
     }
 

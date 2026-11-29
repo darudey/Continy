@@ -12,6 +12,9 @@ interface DualBridgeDao {
     @Query("SELECT * FROM prompt_presets ORDER BY updatedAtMs DESC")
     fun observePresets(): Flow<List<LocalPresetEntity>>
 
+    @Query("SELECT * FROM prompt_presets ORDER BY updatedAtMs DESC")
+    suspend fun getAllPresetsOnce(): List<LocalPresetEntity>
+
     @Query("SELECT COUNT(*) FROM prompt_presets")
     suspend fun countPresets(): Int
 
@@ -41,6 +44,9 @@ interface DualBridgeDao {
 
     @Query("SELECT * FROM bridge_history ORDER BY createdAtMs DESC LIMIT 40")
     fun observeHistory(): Flow<List<LocalBridgeHistoryEntity>>
+
+    @Query("SELECT * FROM bridge_history ORDER BY createdAtMs DESC LIMIT 20")
+    suspend fun getRecentHistoryOnce(): List<LocalBridgeHistoryEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertHistory(entry: LocalBridgeHistoryEntity)

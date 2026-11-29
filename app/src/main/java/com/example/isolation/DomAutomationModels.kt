@@ -4,6 +4,8 @@ enum class DomSiteAdapter(val displayName: String) {
     GEMINI("Gemini"),
     CHATGPT("ChatGPT"),
     CLAUDE("Claude"),
+    DEEPSEEK("DeepSeek"),
+    PERPLEXITY("Perplexity"),
     GENERIC("Generic");
 
     companion object {
@@ -13,6 +15,8 @@ enum class DomSiteAdapter(val displayName: String) {
                 lower.contains("gemini.google.com") -> GEMINI
                 lower.contains("chatgpt.com") || lower.contains("openai.com") -> CHATGPT
                 lower.contains("claude.ai") -> CLAUDE
+                lower.contains("deepseek.com") -> DEEPSEEK
+                lower.contains("perplexity.ai") -> PERPLEXITY
                 else -> GENERIC
             }
         }

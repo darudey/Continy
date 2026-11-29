@@ -5,6 +5,13 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -13,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -26,7 +34,9 @@ import com.example.auth.signOutDualBridge
 import com.example.data.DualBridgeRepository
 import com.example.data.cloud.DualBridgeCloudRepository
 import com.example.data.local.DualBridgeDatabase
+import com.example.ui.setup.FirstTimeSetupScreen
 import com.example.ui.theme.DualBridgeTheme
+import com.example.ui.theme.ObsidianBackground
 import com.example.ui.workspace.DualBridgeWorkspaceScreen
 import com.example.workspace.DualBridgeViewModel
 import com.google.firebase.Firebase
@@ -109,9 +119,15 @@ private fun DualBridgeAppRoot(
         }
     )
 
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
     DisposableEffect(viewModel) {
         onRegisterViewModel(viewModel)
         onDispose { onRegisterViewModel(null) }
+    }
+
+    LaunchedEffect(uiState.keepScreenAwake) {
+        onKeepScreenAwakeChanged(uiState.keepScreenAwake)
     }
 
     // Attach or detach Firestore cloud sync strictly based on authenticated UID (never queries when null)
@@ -119,39 +135,81 @@ private fun DualBridgeAppRoot(
         viewModel.onAuthUserChanged(currentUser?.uid)
     }
 
-    DualBridgeWorkspaceScreen(
-        viewModel = viewModel,
-        isSignedIn = currentUser != null,
-        userEmail = currentUser?.email,
-        isSigningIn = isSigningIn,
-        authErrorMessage = authErrorMessage,
-        onClearAuthError = { authErrorMessage = null },
-        onKeepScreenAwakeChanged = onKeepScreenAwakeChanged,
-        onSignInWithGoogleClick = {
-            if (isSigningIn) return@DualBridgeWorkspaceScreen
-            authErrorMessage = null
-            isSigningIn = true
-            onGoogleSignInClicked(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = {
-                    isSigningIn = false
-                    authErrorMessage = null
-                },
-                onAuthError = { msg ->
-                    isSigningIn = false
-                    authErrorMessage = msg
-                },
-                scope = scope,
-                onAuthCancelled = {
-                    isSigningIn = false
-                }
+    when {
+        !uiState.prefsRestored -> {
+            // Brief Obsidian surface while DataStore resolves first-launch state (prevents screen flicker)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(ObsidianBackground)
             )
-        },
-        onSignOutClick = {
-            // Detach Firestore listeners BEFORE Firebase signOut() to avoid PERMISSION_DENIED races
-            viewModel.detachCloudSync()
-            signOutDualBridge(credentialManager = credentialManager, scope = scope)
         }
-    )
+
+        !uiState.hasCompletedPhoneSetup -> {
+            FirstTimeSetupScreen(
+                isFirstLaunch = true,
+                environment = uiState.environment,
+                keepScreenAwake = uiState.keepScreenAwake,
+                onKeepScreenAwakeChange = viewModel::setKeepScreenAwake,
+                onCompleteSetup = viewModel::completePhoneSetup,
+                onSkipOrDismiss = viewModel::dismissPhoneSetupOverlay
+            )
+        }
+
+        else -> {
+            Box(modifier = Modifier.fillMaxSize()) {
+                DualBridgeWorkspaceScreen(
+                    viewModel = viewModel,
+                    isSignedIn = currentUser != null,
+                    userEmail = currentUser?.email,
+                    isSigningIn = isSigningIn,
+                    authErrorMessage = authErrorMessage,
+                    onClearAuthError = { authErrorMessage = null },
+                    onKeepScreenAwakeChanged = onKeepScreenAwakeChanged,
+                    onSignInWithGoogleClick = {
+                        if (isSigningIn) return@DualBridgeWorkspaceScreen
+                        authErrorMessage = null
+                        isSigningIn = true
+                        onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = {
+                                isSigningIn = false
+                                authErrorMessage = null
+                            },
+                            onAuthError = { msg ->
+                                isSigningIn = false
+                                authErrorMessage = msg
+                            },
+                            scope = scope,
+                            onAuthCancelled = {
+                                isSigningIn = false
+                            }
+                        )
+                    },
+                    onSignOutClick = {
+                        // Detach Firestore listeners BEFORE Firebase signOut() to avoid PERMISSION_DENIED races
+                        viewModel.detachCloudSync()
+                        signOutDualBridge(credentialManager = credentialManager, scope = scope)
+                    }
+                )
+
+                // Reopening Phone Setup later overlays without detaching active WebViews
+                AnimatedVisibility(
+                    visible = uiState.showPhoneSetupOverlay,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(150))
+                ) {
+                    FirstTimeSetupScreen(
+                        isFirstLaunch = false,
+                        environment = uiState.environment,
+                        keepScreenAwake = uiState.keepScreenAwake,
+                        onKeepScreenAwakeChange = viewModel::setKeepScreenAwake,
+                        onCompleteSetup = viewModel::completePhoneSetup,
+                        onSkipOrDismiss = viewModel::dismissPhoneSetupOverlay
+                    )
+                }
+            }
+        }
+    }
 }

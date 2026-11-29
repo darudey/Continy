@@ -19,4 +19,40 @@
     <string name="tab_ai_auth">2: AI Auth</string>
     <string name="tab_automation">3: Bridge</string>
     <string name="action_inspect_auth">Inspect Auth Diagnostics (A &amp; B)</string>
+
+    <string name="setup_header_badge">FIRST-TIME PHONE SETUP</string>
+    <string name="setup_header_badge_revisit">PHONE READINESS CHECK</string>
+    <string name="setup_title">Prepare your phone for continuous work</string>
+    <string name="setup_subtitle">Quick 1-minute setup so your dual AI browsers and Auto-Continuation keep running smoothly without Android interrupting them.</string>
+    <string name="setup_skip">Skip</string>
+    <string name="setup_close">Close</string>
+
+    <string name="setup_step_notifications_title">Tasker &amp; Relay Notifications</string>
+    <string name="setup_step_notifications_desc">Displays live batch progress with Pause/Stop controls and helps Android keep Auto-Continuation active when you switch apps.</string>
+    <string name="setup_action_allow_notifications">Allow Notifications</string>
+    <string name="setup_action_notification_settings">Notification Settings</string>
+
+    <string name="setup_step_battery_title">Unrestricted Background Battery</string>
+    <string name="setup_step_battery_desc">Prevents Android from sleeping or killing isolated browser tabs during long multi-batch runs. In App Info, open App battery usage and select Unrestricted.</string>
+    <string name="setup_action_battery_settings">Open Battery Settings</string>
+    <string name="setup_action_review_battery">Review Battery Settings</string>
+
+    <string name="setup_step_awake_title">Keep Screen Awake</string>
+    <string name="setup_step_awake_desc">Prevents AI web chats from stalling when the screen locks mid-generation. You can toggle this anytime from the top bar.</string>
+
+    <string name="setup_step_pair_title">Choose Starting AI Workspace</string>
+    <string name="setup_step_pair_desc">Pick what loads first in Browser 1 and Browser 2. Each pane keeps its own isolated cookies and logins.</string>
+
+    <string name="setup_status_ready">Ready</string>
+    <string name="setup_status_unrestricted">Unrestricted</string>
+    <string name="setup_status_recommended">Recommended</string>
+    <string name="setup_status_enabled">Enabled</string>
+    <string name="setup_status_optional">Optional</string>
+
+    <string name="setup_local_privacy_note">Works locally right away — no sign-in required. Optional Cloud Sync is always available in the top bar.</string>
+    <string name="setup_continue_button">Continue to Workspace</string>
+    <string name="setup_start_working_button">Start Working</string>
+    <string name="setup_done_button">Back to Workspace</string>
+    <string name="setup_footer_hint">You can revisit this phone setup anytime from the Health shield icon.</string>
+    <string name="action_open_phone_setup">Phone Setup</string>
 </resources>

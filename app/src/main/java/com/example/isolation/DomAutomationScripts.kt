@@ -100,6 +100,51 @@ object DomAutomationScripts {
                 ".font-claude-message",
                 "[data-test-render-count] .grid-cols-1"
               ];
+            } else if (host.indexOf("deepseek.com") !== -1) {
+              inputSelectors = [
+                "textarea#chat-input",
+                "textarea[placeholder*='DeepSeek' i]",
+                "textarea[placeholder*='Message' i]",
+                "div[contenteditable='true'][role='textbox']",
+                "textarea"
+              ];
+              sendSelectors = [
+                "div[role='button'][aria-label*='Send' i]",
+                "button[aria-label*='Send' i]",
+                "[data-testid*='send' i]",
+                "button[type='submit']"
+              ];
+              stopSelectors = [
+                "div[role='button'][aria-label*='Stop' i]",
+                "button[aria-label*='Stop' i]",
+                "[data-testid*='stop' i]"
+              ];
+              responseSelectors = [
+                ".ds-markdown",
+                "[class*='ds-markdown']",
+                "[data-message-author-role='assistant']",
+                ".markdown"
+              ];
+            } else if (host.indexOf("perplexity.ai") !== -1) {
+              inputSelectors = [
+                "textarea[placeholder*='Ask' i]",
+                "textarea[placeholder*='Follow' i]",
+                "div[contenteditable='true'][role='textbox']",
+                "textarea"
+              ];
+              sendSelectors = [
+                "button[aria-label*='Submit' i]",
+                "button[aria-label*='Send' i]",
+                "button[type='submit']"
+              ];
+              stopSelectors = [
+                "button[aria-label*='Stop' i]"
+              ];
+              responseSelectors = [
+                ".prose",
+                "[class*='markdown']",
+                "article"
+              ];
             } else {
               inputSelectors = [
                 "textarea",
@@ -109,7 +154,8 @@ object DomAutomationScripts {
               ];
               sendSelectors = [
                 "button[type='submit']",
-                "button[aria-label*='Send' i]"
+                "button[aria-label*='Send' i]",
+                "button[aria-label*='Submit' i]"
               ];
               stopSelectors = [
                 "button[aria-label*='Stop' i]"
@@ -185,7 +231,10 @@ object DomAutomationScripts {
                 var selectors = [
                   "rich-textarea div.ql-editor[contenteditable='true']",
                   "#prompt-textarea",
+                  "textarea#chat-input",
                   "div.ProseMirror[contenteditable='true']",
+                  "textarea[placeholder*='DeepSeek' i]",
+                  "textarea[placeholder*='Ask' i]",
                   "div[contenteditable='true'][role='textbox']",
                   "div[contenteditable='true']",
                   "textarea",
@@ -255,7 +304,10 @@ object DomAutomationScripts {
             var sendSelectors = [
               "button.send-button",
               "button[data-testid='send-button']",
+              "[data-testid*='send' i]",
               "button[aria-label*='Send' i]",
+              "div[role='button'][aria-label*='Send' i]",
+              "button[aria-label*='Submit' i]",
               "button[mattooltip*='Send' i]",
               "button[type='submit']"
             ];
@@ -269,10 +321,13 @@ object DomAutomationScripts {
                 }
               }
             }
-            // Controlled Enter-key fallback on focused composer
+            // Controlled Enter-key fallback on focused composer (handles DeepSeek & custom composers)
             var active = document.activeElement;
             if (active && (active.tagName === "TEXTAREA" || active.isContentEditable)) {
-              active.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
+              var evInit = { key: "Enter", code: "Enter", keyCode: 13, which: 13, shiftKey: false, bubbles: true, cancelable: true };
+              active.dispatchEvent(new KeyboardEvent("keydown", evInit));
+              active.dispatchEvent(new KeyboardEvent("keypress", evInit));
+              active.dispatchEvent(new KeyboardEvent("keyup", evInit));
               return JSON.stringify({ ok: true, detail: "Dispatched Enter key on focused chat input" });
             }
             return JSON.stringify({ ok: false, detail: "No enabled Send button found" });

@@ -17,7 +17,8 @@ data class WorkspacePrefsSnapshot(
     val splitRatio: Float = 0.5f,
     val keepScreenAwake: Boolean = false,
     val lastUrlA: String? = null,
-    val lastUrlB: String? = null
+    val lastUrlB: String? = null,
+    val phoneSetupCompleted: Boolean = false
 )
 
 object WorkspaceUrlPolicy {
@@ -36,6 +37,7 @@ class WorkspacePreferencesStore(private val context: Context) {
     private val keyKeepAwake = booleanPreferencesKey("keep_screen_awake")
     private val keyLastUrlA = stringPreferencesKey("last_url_a")
     private val keyLastUrlB = stringPreferencesKey("last_url_b")
+    private val keyPhoneSetupCompleted = booleanPreferencesKey("phone_setup_completed")
 
     val snapshotFlow: Flow<WorkspacePrefsSnapshot> = context.workspaceDataStore.data
         .catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
@@ -44,7 +46,8 @@ class WorkspacePreferencesStore(private val context: Context) {
                 splitRatio = (prefs[keySplitRatio] ?: 0.5f).coerceIn(0.25f, 0.75f),
                 keepScreenAwake = prefs[keyKeepAwake] ?: false,
                 lastUrlA = prefs[keyLastUrlA]?.takeIf { WorkspaceUrlPolicy.shouldPersistUrl(it) },
-                lastUrlB = prefs[keyLastUrlB]?.takeIf { WorkspaceUrlPolicy.shouldPersistUrl(it) }
+                lastUrlB = prefs[keyLastUrlB]?.takeIf { WorkspaceUrlPolicy.shouldPersistUrl(it) },
+                phoneSetupCompleted = prefs[keyPhoneSetupCompleted] ?: false
             )
         }
 
@@ -61,6 +64,14 @@ class WorkspacePreferencesStore(private val context: Context) {
         runCatching {
             context.workspaceDataStore.edit { prefs ->
                 prefs[keyKeepAwake] = enabled
+            }
+        }
+    }
+
+    suspend fun savePhoneSetupCompleted(completed: Boolean) {
+        runCatching {
+            context.workspaceDataStore.edit { prefs ->
+                prefs[keyPhoneSetupCompleted] = completed
             }
         }
     }

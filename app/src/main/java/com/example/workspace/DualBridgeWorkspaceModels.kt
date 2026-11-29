@@ -62,6 +62,8 @@ data class DualBridgeUiState(
     val savedUrlA: String? = null,
     val savedUrlB: String? = null,
     val prefsRestored: Boolean = false,
+    val hasCompletedPhoneSetup: Boolean = false,
+    val showPhoneSetupOverlay: Boolean = false,
     val expandedBrowser: ProfileId? = null,
     val isDockExpanded: Boolean = true,
     val activeDockTab: WorkspaceDockTab = WorkspaceDockTab.BRIDGE,

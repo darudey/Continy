@@ -1,8 +1,10 @@
 package com.example
 
+import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -49,7 +51,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+        )
         setContent {
             DualBridgeTheme(darkTheme = true) {
                 DualBridgeAppRoot(
@@ -150,7 +155,9 @@ private fun DualBridgeAppRoot(
                 isFirstLaunch = true,
                 environment = uiState.environment,
                 keepScreenAwake = uiState.keepScreenAwake,
+                splitLayoutMode = uiState.splitLayoutMode,
                 onKeepScreenAwakeChange = viewModel::setKeepScreenAwake,
+                onSplitLayoutModeChange = { viewModel.setSplitLayoutMode(it, showFeedback = false) },
                 onCompleteSetup = viewModel::completePhoneSetup,
                 onSkipOrDismiss = viewModel::dismissPhoneSetupOverlay
             )
@@ -204,7 +211,9 @@ private fun DualBridgeAppRoot(
                         isFirstLaunch = false,
                         environment = uiState.environment,
                         keepScreenAwake = uiState.keepScreenAwake,
+                        splitLayoutMode = uiState.splitLayoutMode,
                         onKeepScreenAwakeChange = viewModel::setKeepScreenAwake,
+                        onSplitLayoutModeChange = { viewModel.setSplitLayoutMode(it, showFeedback = false) },
                         onCompleteSetup = viewModel::completePhoneSetup,
                         onSkipOrDismiss = viewModel::dismissPhoneSetupOverlay
                     )

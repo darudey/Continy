@@ -15,6 +15,7 @@ private val Context.workspaceDataStore by preferencesDataStore(name = "dualbridg
 
 data class WorkspacePrefsSnapshot(
     val splitRatio: Float = 0.5f,
+    val splitLayoutModeKey: String = "side_by_side",
     val keepScreenAwake: Boolean = false,
     val lastUrlA: String? = null,
     val lastUrlB: String? = null,
@@ -34,6 +35,7 @@ object WorkspaceUrlPolicy {
 class WorkspacePreferencesStore(private val context: Context) {
 
     private val keySplitRatio = floatPreferencesKey("split_ratio")
+    private val keySplitLayoutMode = stringPreferencesKey("split_layout_mode")
     private val keyKeepAwake = booleanPreferencesKey("keep_screen_awake")
     private val keyLastUrlA = stringPreferencesKey("last_url_a")
     private val keyLastUrlB = stringPreferencesKey("last_url_b")
@@ -44,6 +46,7 @@ class WorkspacePreferencesStore(private val context: Context) {
         .map { prefs ->
             WorkspacePrefsSnapshot(
                 splitRatio = (prefs[keySplitRatio] ?: 0.5f).coerceIn(0.25f, 0.75f),
+                splitLayoutModeKey = prefs[keySplitLayoutMode] ?: "side_by_side",
                 keepScreenAwake = prefs[keyKeepAwake] ?: false,
                 lastUrlA = prefs[keyLastUrlA]?.takeIf { WorkspaceUrlPolicy.shouldPersistUrl(it) },
                 lastUrlB = prefs[keyLastUrlB]?.takeIf { WorkspaceUrlPolicy.shouldPersistUrl(it) },
@@ -56,6 +59,14 @@ class WorkspacePreferencesStore(private val context: Context) {
         runCatching {
             context.workspaceDataStore.edit { prefs ->
                 prefs[keySplitRatio] = clamped
+            }
+        }
+    }
+
+    suspend fun saveSplitLayoutMode(modeKey: String) {
+        runCatching {
+            context.workspaceDataStore.edit { prefs ->
+                prefs[keySplitLayoutMode] = modeKey
             }
         }
     }

@@ -15,6 +15,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -252,70 +253,103 @@ fun TaskerDockPanel(
             }
         }
 
-        // Target / Start-From Selector + Safety Cap Stepper
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            TargetSelectorChip(
-                label = if (isRelay) "Start 1 → 2" else "Browser 1",
-                selected = tasker.targetProfile == ProfileId.PROFILE_A,
-                accent = ElectricCobalt,
-                enabled = !tasker.isRunning,
-                onClick = { onSelectTarget(ProfileId.PROFILE_A) },
-                modifier = Modifier.weight(1f),
-                tag = "tasker_target_b1"
-            )
-            TargetSelectorChip(
-                label = if (isRelay) "Start 2 → 1" else "Browser 2",
-                selected = tasker.targetProfile == ProfileId.PROFILE_B,
-                accent = TealCyan,
-                enabled = !tasker.isRunning,
-                onClick = { onSelectTarget(ProfileId.PROFILE_B) },
-                modifier = Modifier.weight(1f),
-                tag = "tasker_target_b2"
-            )
-
-            // Safety Cap Stepper (Max Batches or Max Turns)
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = SurfaceContainer,
-                border = BorderStroke(1.dp, OutlineDark)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+        // Target / Start-From Selector + Safety Cap Stepper (adaptive so narrow phones never squeeze labels or tap targets)
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isNarrow = maxWidth < 420.dp
+            if (isNarrow) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Remove,
-                        contentDescription = if (isRelay) "Decrease max turns" else "Decrease max batches",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clickable(enabled = !tasker.isRunning && tasker.maxBatches > 1) {
-                                onMaxBatchesChange(tasker.maxBatches - 1)
-                            }
-                            .testTag("tasker_max_minus")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TargetSelectorChip(
+                            label = if (isRelay) "Start 1 → 2" else "Browser 1",
+                            selected = tasker.targetProfile == ProfileId.PROFILE_A,
+                            accent = ElectricCobalt,
+                            enabled = !tasker.isRunning,
+                            onClick = { onSelectTarget(ProfileId.PROFILE_A) },
+                            modifier = Modifier.weight(1f),
+                            tag = "tasker_target_b1"
+                        )
+                        TargetSelectorChip(
+                            label = if (isRelay) "Start 2 → 1" else "Browser 2",
+                            selected = tasker.targetProfile == ProfileId.PROFILE_B,
+                            accent = TealCyan,
+                            enabled = !tasker.isRunning,
+                            onClick = { onSelectTarget(ProfileId.PROFILE_B) },
+                            modifier = Modifier.weight(1f),
+                            tag = "tasker_target_b2"
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = SurfaceContainer,
+                        border = BorderStroke(1.dp, OutlineDark),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = if (isRelay) "Safety Limit (Max Turns)" else "Safety Limit (Max Batches)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            SafetyCapStepperControls(
+                                isRelay = isRelay,
+                                maxBatches = tasker.maxBatches,
+                                enabled = !tasker.isRunning,
+                                onMaxBatchesChange = onMaxBatchesChange
+                            )
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TargetSelectorChip(
+                        label = if (isRelay) "Start 1 → 2" else "Browser 1",
+                        selected = tasker.targetProfile == ProfileId.PROFILE_A,
+                        accent = ElectricCobalt,
+                        enabled = !tasker.isRunning,
+                        onClick = { onSelectTarget(ProfileId.PROFILE_A) },
+                        modifier = Modifier.weight(1f),
+                        tag = "tasker_target_b1"
                     )
-                    Text(
-                        text = if (isRelay) "${tasker.maxBatches} Turns" else "Max ${tasker.maxBatches}",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                    TargetSelectorChip(
+                        label = if (isRelay) "Start 2 → 1" else "Browser 2",
+                        selected = tasker.targetProfile == ProfileId.PROFILE_B,
+                        accent = TealCyan,
+                        enabled = !tasker.isRunning,
+                        onClick = { onSelectTarget(ProfileId.PROFILE_B) },
+                        modifier = Modifier.weight(1f),
+                        tag = "tasker_target_b2"
                     )
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = if (isRelay) "Increase max turns" else "Increase max batches",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clickable(enabled = !tasker.isRunning && tasker.maxBatches < 20) {
-                                onMaxBatchesChange(tasker.maxBatches + 1)
-                            }
-                            .testTag("tasker_max_plus")
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = SurfaceContainer,
+                        border = BorderStroke(1.dp, OutlineDark)
+                    ) {
+                        SafetyCapStepperControls(
+                            isRelay = isRelay,
+                            maxBatches = tasker.maxBatches,
+                            enabled = !tasker.isRunning,
+                            onMaxBatchesChange = onMaxBatchesChange,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                    }
                 }
             }
         }
@@ -750,6 +784,71 @@ private fun RelayNodeChip(
 }
 
 @Composable
+private fun SafetyCapStepperControls(
+    isRelay: Boolean,
+    maxBatches: Int,
+    enabled: Boolean,
+    onMaxBatchesChange: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        modifier = modifier
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled && maxBatches > 1) {
+                    onMaxBatchesChange(maxBatches - 1)
+                }
+                .testTag("tasker_max_minus")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Remove,
+                contentDescription = if (isRelay) "Decrease max turns" else "Decrease max batches",
+                tint = if (enabled && maxBatches > 1) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                },
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Text(
+            text = if (isRelay) "$maxBatches Turns" else "Max $maxBatches",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1
+        )
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .size(40.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(enabled = enabled && maxBatches < 20) {
+                    onMaxBatchesChange(maxBatches + 1)
+                }
+                .testTag("tasker_max_plus")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Add,
+                contentDescription = if (isRelay) "Increase max turns" else "Increase max batches",
+                tint = if (enabled && maxBatches < 20) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                },
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun TargetSelectorChip(
     label: String,
     selected: Boolean,
@@ -764,19 +863,22 @@ private fun TargetSelectorChip(
         color = if (selected) accent.copy(alpha = 0.2f) else SurfaceContainer,
         border = BorderStroke(1.dp, if (selected) accent else OutlineDark),
         modifier = modifier
-            .height(36.dp)
+            .height(42.dp)
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(tag)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 8.dp)
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

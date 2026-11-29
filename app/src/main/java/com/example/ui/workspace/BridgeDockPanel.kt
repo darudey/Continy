@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -246,47 +247,103 @@ fun BridgeDockPanel(
                 .testTag("bridge_draft_input")
         )
 
-        // Manual Extract & Targeted Send Controls
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            CompactBridgeChipButton(
-                label = "Extract 1",
-                icon = Icons.Filled.Download,
-                accent = ElectricCobalt,
-                enabled = !isBusy,
-                onClick = { onExtract(ProfileId.PROFILE_A) },
-                modifier = Modifier.weight(1f),
-                tag = "extract_b1_button"
-            )
-            CompactBridgeChipButton(
-                label = "Extract 2",
-                icon = Icons.Filled.Download,
-                accent = TealCyan,
-                enabled = !isBusy,
-                onClick = { onExtract(ProfileId.PROFILE_B) },
-                modifier = Modifier.weight(1f),
-                tag = "extract_b2_button"
-            )
-            CompactBridgeChipButton(
-                label = "Send → 1",
-                icon = Icons.AutoMirrored.Filled.Send,
-                accent = ElectricCobalt,
-                enabled = !isBusy && bridgeDraft.isNotBlank(),
-                onClick = { onSendDraft(ProfileId.PROFILE_A, true) },
-                modifier = Modifier.weight(1f),
-                tag = "send_draft_b1_button"
-            )
-            CompactBridgeChipButton(
-                label = "Send → 2",
-                icon = Icons.AutoMirrored.Filled.Send,
-                accent = TealCyan,
-                enabled = !isBusy && bridgeDraft.isNotBlank(),
-                onClick = { onSendDraft(ProfileId.PROFILE_B, true) },
-                modifier = Modifier.weight(1f),
-                tag = "send_draft_b2_button"
-            )
+        // Manual Extract & Targeted Send Controls (2x2 on phones so labels never clip; 1x4 on tablets/landscape)
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            if (maxWidth < 440.dp) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CompactBridgeChipButton(
+                            label = "Extract 1",
+                            icon = Icons.Filled.Download,
+                            accent = ElectricCobalt,
+                            enabled = !isBusy,
+                            onClick = { onExtract(ProfileId.PROFILE_A) },
+                            modifier = Modifier.weight(1f),
+                            tag = "extract_b1_button"
+                        )
+                        CompactBridgeChipButton(
+                            label = "Extract 2",
+                            icon = Icons.Filled.Download,
+                            accent = TealCyan,
+                            enabled = !isBusy,
+                            onClick = { onExtract(ProfileId.PROFILE_B) },
+                            modifier = Modifier.weight(1f),
+                            tag = "extract_b2_button"
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CompactBridgeChipButton(
+                            label = "Send → 1",
+                            icon = Icons.AutoMirrored.Filled.Send,
+                            accent = ElectricCobalt,
+                            enabled = !isBusy && bridgeDraft.isNotBlank(),
+                            onClick = { onSendDraft(ProfileId.PROFILE_A, true) },
+                            modifier = Modifier.weight(1f),
+                            tag = "send_draft_b1_button"
+                        )
+                        CompactBridgeChipButton(
+                            label = "Send → 2",
+                            icon = Icons.AutoMirrored.Filled.Send,
+                            accent = TealCyan,
+                            enabled = !isBusy && bridgeDraft.isNotBlank(),
+                            onClick = { onSendDraft(ProfileId.PROFILE_B, true) },
+                            modifier = Modifier.weight(1f),
+                            tag = "send_draft_b2_button"
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CompactBridgeChipButton(
+                        label = "Extract 1",
+                        icon = Icons.Filled.Download,
+                        accent = ElectricCobalt,
+                        enabled = !isBusy,
+                        onClick = { onExtract(ProfileId.PROFILE_A) },
+                        modifier = Modifier.weight(1f),
+                        tag = "extract_b1_button"
+                    )
+                    CompactBridgeChipButton(
+                        label = "Extract 2",
+                        icon = Icons.Filled.Download,
+                        accent = TealCyan,
+                        enabled = !isBusy,
+                        onClick = { onExtract(ProfileId.PROFILE_B) },
+                        modifier = Modifier.weight(1f),
+                        tag = "extract_b2_button"
+                    )
+                    CompactBridgeChipButton(
+                        label = "Send → 1",
+                        icon = Icons.AutoMirrored.Filled.Send,
+                        accent = ElectricCobalt,
+                        enabled = !isBusy && bridgeDraft.isNotBlank(),
+                        onClick = { onSendDraft(ProfileId.PROFILE_A, true) },
+                        modifier = Modifier.weight(1f),
+                        tag = "send_draft_b1_button"
+                    )
+                    CompactBridgeChipButton(
+                        label = "Send → 2",
+                        icon = Icons.AutoMirrored.Filled.Send,
+                        accent = TealCyan,
+                        enabled = !isBusy && bridgeDraft.isNotBlank(),
+                        onClick = { onSendDraft(ProfileId.PROFILE_B, true) },
+                        modifier = Modifier.weight(1f),
+                        tag = "send_draft_b2_button"
+                    )
+                }
+            }
         }
 
         // Insert-only (no auto-send) secondary row
@@ -305,12 +362,17 @@ fun BridgeDockPanel(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(40.dp)
                     .testTag("insert_only_b1_button")
             ) {
-                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp))
+                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.size(4.dp))
-                Text("Insert Only → 1", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                Text(
+                    text = "Insert Only → 1",
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             OutlinedButton(
                 onClick = { onSendDraft(ProfileId.PROFILE_B, false) },
@@ -323,12 +385,17 @@ fun BridgeDockPanel(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 modifier = Modifier
                     .weight(1f)
-                    .height(36.dp)
+                    .height(40.dp)
                     .testTag("insert_only_b2_button")
             ) {
-                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(13.dp))
+                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                 Spacer(Modifier.size(4.dp))
-                Text("Insert Only → 2", style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                Text(
+                    text = "Insert Only → 2",
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -377,7 +444,7 @@ private fun CompactBridgeChipButton(
         color = if (enabled) SurfaceContainerHigh else SurfaceContainer,
         border = BorderStroke(1.dp, if (enabled) accent.copy(alpha = 0.45f) else OutlineDark.copy(alpha = 0.4f)),
         modifier = modifier
-            .height(40.dp)
+            .height(44.dp)
             .clickable(enabled = enabled, onClick = onClick)
             .testTag(tag)
     ) {

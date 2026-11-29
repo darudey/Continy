@@ -4,13 +4,16 @@ import android.annotation.SuppressLint
 import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.MutableContextWrapper
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -34,6 +37,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 
 data class BrowserControlState(
@@ -100,6 +105,96 @@ object WebViewRenderPolicy {
     )
 }
 
+enum class WebFileChooserKind {
+    PHOTO_PICKER_IMAGES,
+    PHOTO_PICKER_VISUAL_MEDIA,
+    DOCUMENT_PICKER
+}
+
+data class WebFileChooserRequest(
+    val profileId: ProfileId,
+    val kind: WebFileChooserKind,
+    val allowMultiple: Boolean,
+    val mimeTypes: List<String>
+)
+
+/**
+ * Maps HTML <input type="file" accept="..."> attributes to zero-permission Android system pickers:
+ * Android Photo Picker for image/video-only inputs, and Storage Access Framework (OpenDocument)
+ * for PDFs, code, text, or mixed file types.
+ */
+object WebFileChooserPolicy {
+    fun resolveRequest(
+        profileId: ProfileId,
+        rawAcceptTypes: Array<String>?,
+        allowMultiple: Boolean
+    ): WebFileChooserRequest {
+        val tokens = rawAcceptTypes
+            ?.flatMap { it.split(",") }
+            ?.map { it.trim().lowercase() }
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+
+        if (tokens.isEmpty() || tokens.any { it == "*/*" }) {
+            return WebFileChooserRequest(
+                profileId = profileId,
+                kind = WebFileChooserKind.DOCUMENT_PICKER,
+                allowMultiple = allowMultiple,
+                mimeTypes = listOf("*/*")
+            )
+        }
+
+        val imageExts = setOf(".png", ".jpg", ".jpeg", ".webp", ".gif", ".heic", ".heif", ".bmp")
+        val videoExts = setOf(".mp4", ".mov", ".webm", ".mkv", ".avi")
+
+        val allImagesOnly = tokens.all { it.startsWith("image/") || it in imageExts }
+        if (allImagesOnly) {
+            return WebFileChooserRequest(
+                profileId = profileId,
+                kind = WebFileChooserKind.PHOTO_PICKER_IMAGES,
+                allowMultiple = allowMultiple,
+                mimeTypes = listOf("image/*")
+            )
+        }
+
+        val allVisualMedia = tokens.all {
+            it.startsWith("image/") || it.startsWith("video/") || it in imageExts || it in videoExts
+        }
+        if (allVisualMedia) {
+            return WebFileChooserRequest(
+                profileId = profileId,
+                kind = WebFileChooserKind.PHOTO_PICKER_VISUAL_MEDIA,
+                allowMultiple = allowMultiple,
+                mimeTypes = listOf("image/*", "video/*")
+            )
+        }
+
+        // For mixed/document inputs (e.g. ChatGPT/Claude PDFs + code + images), allow any document MIME
+        val normalizedMimes = tokens.mapNotNull { token ->
+            when {
+                token.contains("/") -> token
+                token == ".pdf" -> "application/pdf"
+                token == ".txt" || token == ".md" -> "text/plain"
+                token == ".csv" -> "text/csv"
+                token == ".json" -> "application/json"
+                token in imageExts -> "image/*"
+                else -> null
+            }
+        }.distinct()
+
+        // If any unrecognized extension (like .kt/.py/.docx) was requested, broaden to */* so user isn't blocked
+        val hasUnknownExtension = tokens.any { it.startsWith(".") && it !in setOf(".pdf", ".txt", ".md", ".csv", ".json") && it !in imageExts }
+        val finalMimes = if (normalizedMimes.isEmpty() || hasUnknownExtension) listOf("*/*") else normalizedMimes
+
+        return WebFileChooserRequest(
+            profileId = profileId,
+            kind = WebFileChooserKind.DOCUMENT_PICKER,
+            allowMultiple = allowMultiple,
+            mimeTypes = finalMimes
+        )
+    }
+}
+
 /**
  * Manages two independent Android WebViews bound to Profile A and Profile B via documented
  * AndroidX WebKit Multi-Profile APIs (ProfileStore + WebViewCompat.setProfile).
@@ -120,6 +215,39 @@ class IsolationWebViewController(
     private val rendererRecoveryCounts = mutableMapOf<ProfileId, Int>()
     private val pendingRecoveryUrls = mutableMapOf<ProfileId, String>()
     private val activePopupCleanups = mutableListOf<Pair<WebView, Runnable>>()
+    private var pendingFileChooserCallback: ValueCallback<Array<Uri>>? = null
+    private var fileChooserHandler: ((WebFileChooserRequest) -> Unit)? = null
+    private var downloadHandler: ((WebDownloadRequest) -> Unit)? = null
+    private val pendingBlobRequests = ConcurrentHashMap<String, PendingBlobRequest>()
+
+    private data class PendingBlobRequest(
+        val profileId: ProfileId,
+        val expiresAtMs: Long,
+        val timeoutRunnable: Runnable,
+        val onResult: (Result<ParsedDataPayload>) -> Unit
+    )
+
+    private inner class BlobDownloadJsBridge(private val profileId: ProfileId) {
+        @JavascriptInterface
+        fun onBlobResult(nonce: String?, dataUrl: String?, error: String?) {
+            val key = nonce?.takeIf { it.isNotBlank() } ?: return
+            val pending = pendingBlobRequests.remove(key) ?: return
+            mainHandler.removeCallbacks(pending.timeoutRunnable)
+            if (pending.profileId != profileId || System.currentTimeMillis() > pending.expiresAtMs) {
+                return
+            }
+            if (!error.isNullOrBlank()) {
+                pending.onResult(Result.failure(IllegalStateException(error)))
+                return
+            }
+            val parsed = WebDownloadPolicy.parseDataUrl(dataUrl.orEmpty())
+            if (parsed != null) {
+                pending.onResult(Result.success(parsed))
+            } else {
+                pending.onResult(Result.failure(IllegalStateException("Could not decode downloaded file")))
+            }
+        }
+    }
 
     private val assetLoader = WebViewAssetLoader.Builder()
         .setDomain("appassets.androidplatform.net")
@@ -229,7 +357,142 @@ class IsolationWebViewController(
         return webViews.getOrPut(id) { buildWebView(id) }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    fun hasWebView(id: ProfileId): Boolean = webViews.containsKey(id)
+
+    fun setFileChooserHandler(handler: ((WebFileChooserRequest) -> Unit)?) {
+        fileChooserHandler = handler
+        if (handler == null) {
+            cancelPendingFileChooser()
+        }
+    }
+
+    fun submitFileChooserResult(uris: Array<Uri>?) {
+        val cb = pendingFileChooserCallback ?: return
+        pendingFileChooserCallback = null
+        runCatching { cb.onReceiveValue(uris) }
+    }
+
+    private fun cancelPendingFileChooser() {
+        val cb = pendingFileChooserCallback ?: return
+        pendingFileChooserCallback = null
+        runCatching { cb.onReceiveValue(null) }
+    }
+
+    fun setDownloadHandler(handler: ((WebDownloadRequest) -> Unit)?) {
+        downloadHandler = handler
+        if (handler == null) {
+            clearPendingBlobRequests()
+        }
+    }
+
+    /**
+     * Reads cookies strictly from the originating isolated profile for an HTTPS URL.
+     * Never reads cross-profile cookies or cookies for non-HTTPS destinations.
+     */
+    fun getProfileCookieForHttpsUrl(id: ProfileId, url: String): String? {
+        if (!url.startsWith("https://", ignoreCase = true)) return null
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return null
+        return runCatching {
+            ProfileStore.getInstance()
+                .getOrCreateProfile(id.profileName)
+                .cookieManager
+                .getCookie(url)
+                ?.takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    /**
+     * Fetches an in-memory blob: URL inside its owning WebView using a single-use random nonce
+     * so page scripts cannot trigger unsolicited native callbacks.
+     */
+    fun fetchBlobInWebView(
+        id: ProfileId,
+        blobUrl: String,
+        onResult: (Result<ParsedDataPayload>) -> Unit
+    ) {
+        if (!blobUrl.startsWith("blob:", ignoreCase = true)) {
+            onResult(Result.failure(IllegalArgumentException("Invalid blob URL")))
+            return
+        }
+        val wv = webViews[id]
+        if (wv == null) {
+            onResult(Result.failure(IllegalStateException("Browser pane is not active")))
+            return
+        }
+        val nonce = UUID.randomUUID().toString()
+        val timeoutRunnable = Runnable {
+            val expired = pendingBlobRequests.remove(nonce)
+            expired?.onResult(Result.failure(IllegalStateException("Blob download timed out")))
+        }
+        pendingBlobRequests[nonce] = PendingBlobRequest(
+            profileId = id,
+            expiresAtMs = System.currentTimeMillis() + BLOB_FETCH_TIMEOUT_MS,
+            timeoutRunnable = timeoutRunnable,
+            onResult = onResult
+        )
+        mainHandler.postDelayed(timeoutRunnable, BLOB_FETCH_TIMEOUT_MS)
+
+        val quotedNonce = JSONObject.quote(nonce)
+        val quotedUrl = JSONObject.quote(blobUrl)
+        val script = """
+            (function() {
+              var nonce = $quotedNonce;
+              var targetUrl = $quotedUrl;
+              var maxBytes = ${WebDownloadPolicy.MAX_INLINE_DOWNLOAD_BYTES};
+              var bridge = window.$BLOB_BRIDGE_NAME;
+              if (!bridge) return;
+              fetch(targetUrl)
+                .then(function(resp) {
+                  if (!resp.ok) throw new Error("HTTP " + resp.status);
+                  return resp.blob();
+                })
+                .then(function(blob) {
+                  if (blob.size > maxBytes) {
+                    throw new Error("File exceeds 25 MB limit");
+                  }
+                  return new Promise(function(resolve, reject) {
+                    var reader = new FileReader();
+                    reader.onloadend = function() { resolve(reader.result); };
+                    reader.onerror = function() { reject(new Error("Could not read file data")); };
+                    reader.readAsDataURL(blob);
+                  });
+                })
+                .then(function(dataUrl) {
+                  bridge.onBlobResult(nonce, String(dataUrl || ""), "");
+                })
+                .catch(function(err) {
+                  bridge.onBlobResult(nonce, "", String(err && err.message ? err.message : err));
+                });
+            })();
+        """.trimIndent()
+
+        mainHandler.post {
+            runCatching { wv.evaluateJavascript(script, null) }.onFailure { err ->
+                val removed = pendingBlobRequests.remove(nonce)
+                mainHandler.removeCallbacks(timeoutRunnable)
+                removed?.onResult(Result.failure(err))
+            }
+        }
+    }
+
+    private fun clearPendingBlobRequests() {
+        val entries = pendingBlobRequests.values.toList()
+        pendingBlobRequests.clear()
+        entries.forEach { mainHandler.removeCallbacks(it.timeoutRunnable) }
+    }
+
+    @Volatile
+    private var webViewFocusedHandler: ((ProfileId) -> Unit)? = null
+
+    fun setOnWebViewFocusedHandler(handler: ((ProfileId) -> Unit)?) {
+        webViewFocusedHandler = handler
+    }
+
+    fun hasWebViewFocus(): Boolean {
+        return webViews.values.any { wv -> runCatching { wv.hasFocus() }.getOrDefault(false) }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
     private fun buildWebView(id: ProfileId): WebView {
         val wrapper = contextWrappers.getOrPut(id) { MutableContextWrapper(appContext) }
         val useSoftwareLayer = WebViewRenderPolicy.isEmulatorEnvironment()
@@ -240,6 +503,17 @@ class IsolationWebViewController(
             )
             // Use hardware rendering on physical phones; keep software fallback on emulators.
             setLayerType(if (useSoftwareLayer) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE, null)
+            setOnFocusChangeListener { _, hasFocus ->
+                if (hasFocus) {
+                    webViewFocusedHandler?.invoke(id)
+                }
+            }
+            setOnTouchListener { _, event ->
+                if (event.action == android.view.MotionEvent.ACTION_DOWN) {
+                    webViewFocusedHandler?.invoke(id)
+                }
+                false
+            }
         }
 
         // Assign documented AndroidX WebKit Multi-Profile BEFORE loading any URL
@@ -286,6 +560,11 @@ class IsolationWebViewController(
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            setSupportZoom(true)
+            builtInZoomControls = true
+            displayZoomControls = false
             allowFileAccess = false
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -310,6 +589,37 @@ class IsolationWebViewController(
                 updateState(id) { it.copy(pageTitle = title.orEmpty()) }
             }
 
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: ValueCallback<Array<Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                val callback = filePathCallback ?: return false
+                val handler = fileChooserHandler
+                if (handler == null) {
+                    runCatching { callback.onReceiveValue(null) }
+                    return false
+                }
+                // Cancel any prior unresolved callback so WebView never permanently locks <input type="file">
+                cancelPendingFileChooser()
+                pendingFileChooserCallback = callback
+                val allowMultiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                val request = WebFileChooserPolicy.resolveRequest(
+                    profileId = id,
+                    rawAcceptTypes = fileChooserParams?.acceptTypes,
+                    allowMultiple = allowMultiple
+                )
+                onControllerLog("File upload requested in [${id.profileName}]: ${request.kind} (multi=$allowMultiple)")
+                try {
+                    handler(request)
+                    return true
+                } catch (e: Exception) {
+                    onControllerLog("File picker launch failed: ${e.message}")
+                    cancelPendingFileChooser()
+                    return false
+                }
+            }
+
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
@@ -321,6 +631,21 @@ class IsolationWebViewController(
                 val popupBridge = WebView(parentWebView.context).apply {
                     setLayerType(if (useSoftwareLayer) View.LAYER_TYPE_SOFTWARE else View.LAYER_TYPE_NONE, null)
                 }
+                // Keep popup bridge isolated inside the same Multi-Profile as its parent pane
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    runCatching {
+                        val profile = ProfileStore.getInstance().getOrCreateProfile(id.profileName)
+                        WebViewCompat.setProfile(popupBridge, id.profileName)
+                        profile.cookieManager.setAcceptCookie(true)
+                        profile.cookieManager.setAcceptThirdPartyCookies(popupBridge, true)
+                    }
+                }
+                popupBridge.settings.apply {
+                    javaScriptEnabled = true
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                }
                 var destroyed = false
                 lateinit var cleanupRunnable: Runnable
                 fun destroyPopupSafely() {
@@ -330,6 +655,13 @@ class IsolationWebViewController(
                     activePopupCleanups.removeAll { it.first === popupBridge }
                     popupBridge.webViewClient = WebViewClient()
                     runCatching { popupBridge.destroy() }
+                }
+                fun redirectPopupToParent(target: String?) {
+                    if (!target.isNullOrBlank() && target.startsWith("https://", ignoreCase = true)) {
+                        onControllerLog("Popup redirected inside [${id.profileName}]: $target")
+                        parentWebView.loadUrl(target)
+                    }
+                    destroyPopupSafely()
                 }
                 cleanupRunnable = Runnable {
                     onControllerLog("Popup timeout cleanup inside [${id.profileName}]")
@@ -343,13 +675,23 @@ class IsolationWebViewController(
                         popupView: WebView?,
                         request: WebResourceRequest?
                     ): Boolean {
-                        val target = request?.url?.toString()
-                        if (!target.isNullOrBlank() && target.startsWith("https://")) {
-                            onControllerLog("Popup redirected inside [${id.profileName}]: $target")
-                            parentWebView.loadUrl(target)
+                        val target = request?.url?.toString().orEmpty()
+                        if (target.isBlank() || target.equals("about:blank", ignoreCase = true)) {
+                            // Keep two-step JS popups alive until they navigate to https:// (bounded by timeout)
+                            return false
                         }
-                        destroyPopupSafely()
+                        redirectPopupToParent(target)
                         return true
+                    }
+
+                    override fun onPageStarted(
+                        popupView: WebView?,
+                        url: String?,
+                        favicon: android.graphics.Bitmap?
+                    ) {
+                        if (!url.isNullOrBlank() && url.startsWith("https://", ignoreCase = true)) {
+                            redirectPopupToParent(url)
+                        }
                     }
                 }
                 transport.webView = popupBridge
@@ -507,6 +849,26 @@ class IsolationWebViewController(
                 // Always return true so Chromium does not crash the host app process
                 return true
             }
+        }
+
+        webView.addJavascriptInterface(BlobDownloadJsBridge(id), BLOB_BRIDGE_NAME)
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, _ ->
+            val rawUrl = url.orEmpty().trim()
+            val kind = WebDownloadPolicy.classifyScheme(rawUrl)
+            val normMime = WebDownloadPolicy.normalizeMimeType(mimetype)
+            val fileName = WebDownloadPolicy.resolveFileName(rawUrl, contentDisposition, normMime)
+            onControllerLog("Download requested in [${id.profileName}]: $kind -> $fileName ($normMime)")
+            downloadHandler?.invoke(
+                WebDownloadRequest(
+                    profileId = id,
+                    url = rawUrl,
+                    userAgent = userAgent.orEmpty(),
+                    contentDisposition = contentDisposition,
+                    mimeType = normMime,
+                    fileName = fileName,
+                    kind = kind
+                )
+            )
         }
 
         return webView
@@ -668,6 +1030,8 @@ class IsolationWebViewController(
         }
         val url = json.optString("url", "")
         val latest = json.optString("latestResponseText", "")
+        val latestTail = json.optString("latestResponseTail", "")
+        val latestLength = json.optInt("latestResponseLength", latest.length)
         return DomProbeSnapshot(
             profileId = id,
             url = url,
@@ -680,8 +1044,13 @@ class IsolationWebViewController(
             stopButtonVisible = json.optBoolean("stopButtonVisible", false),
             messageCount = json.optInt("messageCount", 0),
             latestResponseText = latest,
-            latestResponseLength = json.optInt("latestResponseLength", latest.length),
-            latestResponseHash = ResponseStabilityEvaluator.normalizeHash(latest)
+            latestResponseTail = latestTail,
+            latestResponseLength = latestLength,
+            latestResponseHash = ResponseStabilityEvaluator.normalizeHash(
+                text = latest,
+                fullLength = latestLength,
+                tail = latestTail
+            )
         )
     }
 
@@ -918,6 +1287,10 @@ class IsolationWebViewController(
     }
 
     fun destroyAll() {
+        cancelPendingFileChooser()
+        fileChooserHandler = null
+        downloadHandler = null
+        clearPendingBlobRequests()
         flushAllProfileCookiesSync()
         activePopupCleanups.toList().forEach { (popup, runnable) ->
             mainHandler.removeCallbacks(runnable)
@@ -927,6 +1300,7 @@ class IsolationWebViewController(
         activePopupCleanups.clear()
         ProfileId.entries.forEach { id ->
             webViews.remove(id)?.let { wv ->
+                runCatching { wv.removeJavascriptInterface(BLOB_BRIDGE_NAME) }
                 (wv.parent as? ViewGroup)?.removeView(wv)
                 wv.destroy()
             }
@@ -937,5 +1311,7 @@ class IsolationWebViewController(
     companion object {
         private const val MAX_AUTO_RENDERER_RECOVERIES = 3
         private const val POPUP_CLEANUP_TIMEOUT_MS = 15_000L
+        private const val BLOB_FETCH_TIMEOUT_MS = 20_000L
+        private const val BLOB_BRIDGE_NAME = "__dualBridgeBlobBridge"
     }
 }

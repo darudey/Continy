@@ -37,7 +37,56 @@ enum class SetupStartSite(val label: String, val url: String?) {
     DEEPSEEK("DeepSeek", "https://chat.deepseek.com/")
 }
 
+data class OemBatteryGuidance(
+    val oemLabel: String,
+    val primarySteps: String,
+    val extraTip: String? = null
+)
+
 object PhoneSetupChecker {
+
+    fun currentBatteryGuidance(): OemBatteryGuidance = resolveBatteryGuidance(
+        manufacturer = Build.MANUFACTURER.orEmpty(),
+        brand = Build.BRAND.orEmpty()
+    )
+
+    fun resolveBatteryGuidance(manufacturer: String, brand: String): OemBatteryGuidance {
+        val signature = "${manufacturer.lowercase()} ${brand.lowercase()}".trim()
+        return when {
+            "samsung" in signature -> OemBatteryGuidance(
+                oemLabel = "Samsung One UI",
+                primarySteps = "In App Info, tap Battery → Unrestricted.",
+                extraTip = "For long Auto-Relays, also add DualBridge to Settings → Battery and device care → Battery → Background usage limits → Never sleeping apps."
+            )
+
+            "xiaomi" in signature || "redmi" in signature || "poco" in signature -> OemBatteryGuidance(
+                oemLabel = "Xiaomi / HyperOS / MIUI",
+                primarySteps = "In App Info, tap Battery saver → No restrictions.",
+                extraTip = "If shown in App Info, also enable Autostart so background tasks stay active when switching apps."
+            )
+
+            "oneplus" in signature || "oppo" in signature || "realme" in signature -> OemBatteryGuidance(
+                oemLabel = "OxygenOS / ColorOS",
+                primarySteps = "In App Info, open Battery usage and enable Allow background activity.",
+                extraTip = "Enable Allow auto-launch if listed so long relays are not paused by battery optimization."
+            )
+
+            "vivo" in signature || "iqoo" in signature -> OemBatteryGuidance(
+                oemLabel = "Vivo / iQOO",
+                primarySteps = "In App Info, tap Battery → Unrestricted (or Allow high background power consumption)."
+            )
+
+            "honor" in signature || "huawei" in signature -> OemBatteryGuidance(
+                oemLabel = "Honor / Huawei",
+                primarySteps = "In App Info, open Battery → App launch, turn off Manage automatically, and keep Run in background enabled."
+            )
+
+            else -> OemBatteryGuidance(
+                oemLabel = "Android",
+                primarySteps = "In App Info, open App battery usage (or Battery) and select Unrestricted so Android keeps isolated tabs active mid-run."
+            )
+        }
+    }
 
     fun inspect(
         context: Context,

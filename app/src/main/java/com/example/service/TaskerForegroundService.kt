@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -38,6 +39,26 @@ object TaskerServiceBridge {
 
     fun emit(command: TaskerServiceCommand) {
         _commands.tryEmit(command)
+    }
+}
+
+/**
+ * Handles notification Pause / Stop taps via BroadcastReceiver instead of background startService(),
+ * avoiding Android 12+ BackgroundServiceStartNotAllowedException across Samsung One UI, Xiaomi,
+ * OnePlus, Pixel, and other OEM battery managers if the foreground service was stopped by the OS.
+ */
+class TaskerNotificationActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        when (intent?.action) {
+            TaskerForegroundService.ACTION_PAUSE_FROM_NOTIFICATION -> {
+                TaskerServiceBridge.emit(TaskerServiceCommand.PAUSE)
+                TaskerForegroundService.stop(context)
+            }
+            TaskerForegroundService.ACTION_STOP_FROM_NOTIFICATION -> {
+                TaskerServiceBridge.emit(TaskerServiceCommand.STOP)
+                TaskerForegroundService.stop(context)
+            }
+        }
     }
 }
 
@@ -113,8 +134,8 @@ class TaskerForegroundService : Service() {
         private const val NOTIFICATION_ID = 4102
         private const val ACTION_UPDATE = "com.example.action.TASKER_UPDATE"
         private const val ACTION_DISMISS = "com.example.action.TASKER_DISMISS"
-        private const val ACTION_PAUSE_FROM_NOTIFICATION = "com.example.action.TASKER_PAUSE"
-        private const val ACTION_STOP_FROM_NOTIFICATION = "com.example.action.TASKER_STOP"
+        internal const val ACTION_PAUSE_FROM_NOTIFICATION = "com.example.action.TASKER_PAUSE"
+        internal const val ACTION_STOP_FROM_NOTIFICATION = "com.example.action.TASKER_STOP"
         private const val EXTRA_TITLE = "extra_title"
         private const val EXTRA_DETAIL = "extra_detail"
 
@@ -147,16 +168,16 @@ class TaskerForegroundService : Service() {
                 openIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val pausePi = PendingIntent.getService(
+            val pausePi = PendingIntent.getBroadcast(
                 context,
                 101,
-                Intent(context, TaskerForegroundService::class.java).setAction(ACTION_PAUSE_FROM_NOTIFICATION),
+                Intent(context, TaskerNotificationActionReceiver::class.java).setAction(ACTION_PAUSE_FROM_NOTIFICATION),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val stopPi = PendingIntent.getService(
+            val stopPi = PendingIntent.getBroadcast(
                 context,
                 102,
-                Intent(context, TaskerForegroundService::class.java).setAction(ACTION_STOP_FROM_NOTIFICATION),
+                Intent(context, TaskerNotificationActionReceiver::class.java).setAction(ACTION_STOP_FROM_NOTIFICATION),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
@@ -207,9 +228,13 @@ class TaskerForegroundService : Service() {
 
         fun stop(context: Context) {
             isForegroundActive = false
+            val appCtx = context.applicationContext
             runCatching {
-                context.applicationContext.stopService(
-                    Intent(context.applicationContext, TaskerForegroundService::class.java)
+                NotificationManagerCompat.from(appCtx).cancel(NOTIFICATION_ID)
+            }
+            runCatching {
+                appCtx.stopService(
+                    Intent(appCtx, TaskerForegroundService::class.java)
                 )
             }
         }

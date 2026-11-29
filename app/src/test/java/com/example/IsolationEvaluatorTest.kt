@@ -432,6 +432,271 @@ class IsolationEvaluatorTest {
             com.example.isolation.DomSiteAdapter.fromUrl("https://www.perplexity.ai/search/123")
         )
     }
+
+    @Test
+    fun webFileChooserPolicy_routesImagesMediaAndDocumentsSafely() {
+        val imageOnly = com.example.isolation.WebFileChooserPolicy.resolveRequest(
+            profileId = ProfileId.PROFILE_A,
+            rawAcceptTypes = arrayOf("image/png,image/jpeg", ".webp"),
+            allowMultiple = true
+        )
+        assertEquals(com.example.isolation.WebFileChooserKind.PHOTO_PICKER_IMAGES, imageOnly.kind)
+        assertTrue(imageOnly.allowMultiple)
+
+        val visualMedia = com.example.isolation.WebFileChooserPolicy.resolveRequest(
+            profileId = ProfileId.PROFILE_B,
+            rawAcceptTypes = arrayOf("image/*", "video/*"),
+            allowMultiple = false
+        )
+        assertEquals(com.example.isolation.WebFileChooserKind.PHOTO_PICKER_VISUAL_MEDIA, visualMedia.kind)
+        assertFalse(visualMedia.allowMultiple)
+
+        val pdfAndCode = com.example.isolation.WebFileChooserPolicy.resolveRequest(
+            profileId = ProfileId.PROFILE_A,
+            rawAcceptTypes = arrayOf(".pdf", ".kt", ".txt"),
+            allowMultiple = true
+        )
+        assertEquals(com.example.isolation.WebFileChooserKind.DOCUMENT_PICKER, pdfAndCode.kind)
+        assertEquals(listOf("*/*"), pdfAndCode.mimeTypes)
+
+        val pdfOnly = com.example.isolation.WebFileChooserPolicy.resolveRequest(
+            profileId = ProfileId.PROFILE_A,
+            rawAcceptTypes = arrayOf("application/pdf"),
+            allowMultiple = false
+        )
+        assertEquals(com.example.isolation.WebFileChooserKind.DOCUMENT_PICKER, pdfOnly.kind)
+        assertEquals(listOf("application/pdf"), pdfOnly.mimeTypes)
+    }
+
+    @Test
+    fun longResponseProbe_tracksStreamingHashAndDetectsTailSignals() {
+        val probeScript = com.example.isolation.DomAutomationScripts.probeDomJs()
+        assertTrue(com.example.isolation.DomAutomationScripts.MAX_PROBE_RESPONSE_CHARS >= 12_000)
+        assertTrue(probeScript.contains("latestResponseTail"))
+        assertFalse(probeScript.contains("latestText.slice(0, 4000)"))
+
+        val clippedBody = "A".repeat(com.example.isolation.DomAutomationScripts.MAX_PROBE_RESPONSE_CHARS)
+        val hashAt18k = ResponseStabilityEvaluator.normalizeHash(
+            text = clippedBody,
+            fullLength = 18_000,
+            tail = "Streaming paragraph 42..."
+        )
+        val hashAt18500 = ResponseStabilityEvaluator.normalizeHash(
+            text = clippedBody,
+            fullLength = 18_500,
+            tail = "Streaming paragraph 43..."
+        )
+        assertFalse("Hash must change while streaming past probe cap", hashAt18k == hashAt18500)
+
+        val completedLongProbe = DomProbeSnapshot(
+            profileId = ProfileId.PROFILE_A,
+            stopButtonVisible = false,
+            latestResponseText = clippedBody,
+            latestResponseTail = "...final section complete. TASK_COMPLETE",
+            latestResponseLength = 19_200,
+            latestResponseHash = ResponseStabilityEvaluator.normalizeHash(
+                text = clippedBody,
+                fullLength = 19_200,
+                tail = "...final section complete. TASK_COMPLETE"
+            )
+        )
+        assertEquals(
+            com.example.engine.TaskerStepDecision.STOP_COMPLETED_MARKER,
+            com.example.engine.CompletionClassifier.evaluate(
+                probe = completedLongProbe,
+                unchangedDurationMs = 4500L,
+                stabilityWindowMs = 3500L,
+                lastSentAfterHash = null,
+                batchesSent = 1,
+                maxBatches = 5,
+                completionMarker = "TASK_COMPLETE"
+            )
+        )
+        assertEquals(
+            ContinuationDecision.STOP_COMPLETED_MARKER,
+            ResponseStabilityEvaluator.evaluateStep(
+                probe = completedLongProbe,
+                unchangedDurationMs = 4500L,
+                stabilityWindowMs = 3500L,
+                lastSentAfterHash = null,
+                continuationsSent = 1,
+                maxContinuations = 5,
+                completionMarker = "TASK_COMPLETE"
+            )
+        )
+
+        val questionLongProbe = completedLongProbe.copy(
+            latestResponseTail = "...finished module 3. Would you like me to generate unit tests next?"
+        )
+        assertEquals(
+            com.example.engine.TaskerStepDecision.PAUSE_WAITING_FOR_USER,
+            com.example.engine.CompletionClassifier.evaluate(
+                probe = questionLongProbe,
+                unchangedDurationMs = 4500L,
+                stabilityWindowMs = 3500L,
+                lastSentAfterHash = null,
+                batchesSent = 1,
+                maxBatches = 5,
+                completionMarker = "TASK_COMPLETE",
+                pauseOnQuestion = true
+            )
+        )
+
+        val errorLongProbe = completedLongProbe.copy(
+            latestResponseTail = "...partial output. Something went wrong while generating."
+        )
+        assertEquals(
+            com.example.engine.TaskerStepDecision.PAUSE_ERROR_DETECTED,
+            com.example.engine.CompletionClassifier.evaluate(
+                probe = errorLongProbe,
+                unchangedDurationMs = 4500L,
+                stabilityWindowMs = 3500L,
+                lastSentAfterHash = null,
+                batchesSent = 1,
+                maxBatches = 5,
+                completionMarker = "TASK_COMPLETE"
+            )
+        )
+    }
+
+    @Test
+    fun splitLayoutPolicy_defaultsToSideBySideAndSupportsTopToBottomOption() {
+        // Default UI state and default storage fallback keep Side by Side
+        assertEquals(
+            com.example.workspace.SplitLayoutMode.SIDE_BY_SIDE,
+            com.example.workspace.DualBridgeUiState().splitLayoutMode
+        )
+        assertFalse(
+            com.example.workspace.SplitLayoutPolicy.resolveStacked(
+                com.example.workspace.SplitLayoutMode.SIDE_BY_SIDE
+            )
+        )
+        // Explicit mobile Top to Bottom option resolves to stacked layout
+        assertTrue(
+            com.example.workspace.SplitLayoutPolicy.resolveStacked(
+                com.example.workspace.SplitLayoutMode.STACKED
+            )
+        )
+        // Storage key round-trip + default fallback to Side by Side
+        assertEquals(
+            com.example.workspace.SplitLayoutMode.STACKED,
+            com.example.workspace.SplitLayoutMode.fromStorageKey("stacked")
+        )
+        assertEquals(
+            com.example.workspace.SplitLayoutMode.SIDE_BY_SIDE,
+            com.example.workspace.SplitLayoutMode.fromStorageKey("side_by_side")
+        )
+        assertEquals(
+            com.example.workspace.SplitLayoutMode.SIDE_BY_SIDE,
+            com.example.workspace.SplitLayoutMode.fromStorageKey(null)
+        )
+        assertEquals(
+            com.example.workspace.SplitLayoutMode.SIDE_BY_SIDE,
+            com.example.workspace.SplitLayoutMode.fromStorageKey("legacy_or_unknown")
+        )
+    }
+
+    @Test
+    fun webDownloadPolicy_classifiesSchemesSanitizesFilenamesAndParsesDataUrls() {
+        assertEquals(
+            com.example.isolation.WebDownloadKind.HTTPS,
+            com.example.isolation.WebDownloadPolicy.classifyScheme("https://files.oaiusercontent.com/file-abc.pdf")
+        )
+        assertEquals(
+            com.example.isolation.WebDownloadKind.BLOB,
+            com.example.isolation.WebDownloadPolicy.classifyScheme("blob:https://claude.ai/550e8400-e29b")
+        )
+        assertEquals(
+            com.example.isolation.WebDownloadKind.DATA,
+            com.example.isolation.WebDownloadPolicy.classifyScheme("data:text/csv;charset=utf-8,a,b%0A1,2")
+        )
+        assertEquals(
+            com.example.isolation.WebDownloadKind.UNSUPPORTED,
+            com.example.isolation.WebDownloadPolicy.classifyScheme("http://insecure.example.com/file.pdf")
+        )
+        assertEquals(
+            com.example.isolation.WebDownloadKind.UNSUPPORTED,
+            com.example.isolation.WebDownloadPolicy.classifyScheme("file:///etc/passwd")
+        )
+
+        // Content-Disposition RFC 5987 + standard filename + path-traversal stripping
+        assertEquals(
+            "quarterly report.pdf",
+            com.example.isolation.WebDownloadPolicy.resolveFileName(
+                url = "https://example.com/download?id=1",
+                contentDisposition = "attachment; filename*=UTF-8''quarterly%20report.pdf",
+                mimeType = "application/pdf"
+            )
+        )
+        assertEquals(
+            "evil_file.csv",
+            com.example.isolation.WebDownloadPolicy.resolveFileName(
+                url = "https://example.com/download",
+                contentDisposition = "attachment; filename=\"../../etc/evil:file.csv\"",
+                mimeType = "text/csv"
+            )
+        )
+        assertEquals(
+            "chart_output.png",
+            com.example.isolation.WebDownloadPolicy.resolveFileName(
+                url = "https://cdn.example.com/exports/chart_output.png?sig=xyz",
+                contentDisposition = null,
+                mimeType = "image/png"
+            )
+        )
+
+        // Plain URL-encoded data URI
+        val plainCsv = com.example.isolation.WebDownloadPolicy.parseDataUrl(
+            "data:text/csv;charset=utf-8,name%2Cscore%0AAlice%2C95"
+        )
+        assertTrue(plainCsv != null)
+        assertEquals("text/csv", plainCsv!!.mimeType)
+        assertEquals("name,score\nAlice,95", plainCsv.bytes.toString(Charsets.UTF_8))
+
+        // Base64 data URI (using pure JVM decoder in unit test)
+        val b64Payload = java.util.Base64.getEncoder().encodeToString("hello pdf".toByteArray())
+        val decoded = com.example.isolation.WebDownloadPolicy.parseDataUrl(
+            dataUrl = "data:application/pdf;base64,$b64Payload",
+            base64Decoder = { java.util.Base64.getDecoder().decode(it) }
+        )
+        assertTrue(decoded != null)
+        assertEquals("application/pdf", decoded!!.mimeType)
+        assertEquals("hello pdf", decoded.bytes.toString(Charsets.UTF_8))
+
+        // Oversized data URI rejected before allocation
+        val rejected = com.example.isolation.WebDownloadPolicy.parseDataUrl(
+            dataUrl = "data:application/octet-stream;base64,${"A".repeat(200)}",
+            maxBytes = 50,
+            base64Decoder = { java.util.Base64.getDecoder().decode(it) }
+        )
+        assertEquals(null, rejected)
+    }
+
+    @Test
+    fun phoneSetupChecker_resolvesBatteryGuidanceForMajorSmartphoneOems() {
+        val samsung = com.example.setup.PhoneSetupChecker.resolveBatteryGuidance("samsung", "samsung")
+        assertEquals("Samsung One UI", samsung.oemLabel)
+        assertTrue(samsung.primarySteps.contains("Unrestricted"))
+        assertTrue(samsung.extraTip?.contains("Never sleeping apps") == true)
+
+        val xiaomi = com.example.setup.PhoneSetupChecker.resolveBatteryGuidance("Xiaomi", "POCO")
+        assertEquals("Xiaomi / HyperOS / MIUI", xiaomi.oemLabel)
+        assertTrue(xiaomi.primarySteps.contains("No restrictions"))
+
+        val oneplus = com.example.setup.PhoneSetupChecker.resolveBatteryGuidance("OnePlus", "OnePlus")
+        assertEquals("OxygenOS / ColorOS", oneplus.oemLabel)
+        assertTrue(oneplus.primarySteps.contains("Allow background activity"))
+
+        val vivo = com.example.setup.PhoneSetupChecker.resolveBatteryGuidance("vivo", "iQOO")
+        assertEquals("Vivo / iQOO", vivo.oemLabel)
+
+        val honor = com.example.setup.PhoneSetupChecker.resolveBatteryGuidance("HONOR", "HONOR")
+        assertEquals("Honor / Huawei", honor.oemLabel)
+
+        val pixel = com.example.setup.PhoneSetupChecker.resolveBatteryGuidance("Google", "google")
+        assertEquals("Android", pixel.oemLabel)
+        assertTrue(pixel.primarySteps.contains("Unrestricted"))
+    }
 }
 
 

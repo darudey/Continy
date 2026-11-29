@@ -86,18 +86,22 @@ object CompletionClassifier {
         if (unchangedDurationMs < stabilityWindowMs) {
             return TaskerStepDecision.WAIT_STABILIZING
         }
-        val marker = completionMarker.trim()
-        if (marker.isNotEmpty() && probe.latestResponseText.contains(marker, ignoreCase = true)) {
+        if (probe.containsMarker(completionMarker)) {
             return TaskerStepDecision.STOP_COMPLETED_MARKER
         }
-        if (detectErrorBanner(probe.latestResponseText) != null) {
+        val tailText = probe.effectiveResponseTail()
+        if (detectErrorBanner(tailText) != null) {
             return TaskerStepDecision.PAUSE_ERROR_DETECTED
         }
-        if (pauseOnQuestion && detectClarifyingQuestion(probe.latestResponseText) != null) {
+        if (pauseOnQuestion && detectClarifyingQuestion(tailText) != null) {
             return TaskerStepDecision.PAUSE_WAITING_FOR_USER
         }
         val currentHash = probe.latestResponseHash.ifEmpty {
-            ResponseStabilityEvaluator.normalizeHash(probe.latestResponseText)
+            ResponseStabilityEvaluator.normalizeHash(
+                text = probe.latestResponseText,
+                fullLength = probe.latestResponseLength,
+                tail = probe.latestResponseTail
+            )
         }
         if (lastSentAfterHash != null && currentHash == lastSentAfterHash) {
             return TaskerStepDecision.STOP_DUPLICATE_STALL

@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,15 +71,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlin.math.roundToInt
 import com.example.isolation.BrowserControlState
 import com.example.isolation.DomSiteAdapter
 import com.example.isolation.IsolationTestHtml
@@ -99,9 +103,9 @@ import com.example.workspace.QuickAiSite
 import kotlinx.coroutines.delay
 
 /**
- * Dual side-by-side resizable WebView panes with full-screen focus mode.
- * Keeps both isolated WebViews mounted at all times (Modifier.size(0.dp) when unfocused)
- * so switching full-screen never detaches, reloads, or loses login/chat state.
+ * Dual resizable WebView panes supporting both Top/Bottom Stacked and Side-by-Side layouts,
+ * plus full-screen focus mode. Uses a single custom Layout so switching orientation or full-screen
+ * never detaches, reloads, or resets either isolated WebView.
  */
 @Composable
 fun DualBrowserSplitArea(
@@ -111,6 +115,7 @@ fun DualBrowserSplitArea(
     genA: Int,
     genB: Int,
     splitRatio: Float,
+    isStackedLayout: Boolean,
     expandedBrowser: ProfileId?,
     savedUrlA: String? = null,
     savedUrlB: String? = null,
@@ -129,10 +134,10 @@ fun DualBrowserSplitArea(
     onRequestClearSession: (ProfileId) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Stagger WebView creation after DataStore prefs settle and the first Compose frame draws so
-    // dual Chromium engines never collide with Activity surface initialization on cold start.
-    var mountBrowserA by remember { mutableStateOf(false) }
-    var mountBrowserB by remember { mutableStateOf(false) }
+    // Stagger WebView creation only on cold start; if WebViews already exist (e.g. after resize/recompose),
+    // mount immediately with zero placeholder flash.
+    var mountBrowserA by remember(controller) { mutableStateOf(controller.hasWebView(ProfileId.PROFILE_A)) }
+    var mountBrowserB by remember(controller) { mutableStateOf(controller.hasWebView(ProfileId.PROFILE_B)) }
     LaunchedEffect(prefsRestored) {
         if (!prefsRestored) return@LaunchedEffect
         if (!mountBrowserA) {
@@ -158,139 +163,227 @@ fun DualBrowserSplitArea(
 
     val density = LocalDensity.current
     var isDraggingSplit by remember { mutableStateOf(false) }
+    val handleThicknessPx = with(density) { 16.dp.roundToPx() }
 
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val totalWidthPx = with(density) { maxWidth.toPx().coerceAtLeast(1f) }
+        val totalHeightPx = with(density) { maxHeight.toPx().coerceAtLeast(1f) }
 
-        Row(
+        Layout(
             modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val paneAModifier = when (expandedBrowser) {
-                ProfileId.PROFILE_B -> Modifier.size(0.dp)
-                ProfileId.PROFILE_A -> Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                null -> Modifier
-                    .weight(splitRatio.coerceIn(0.25f, 0.75f))
-                    .fillMaxHeight()
-            }
+            content = {
+                // Slot 0: Browser 1 (Profile A)
+                if (mountBrowserA) {
+                    SingleBrowserPane(
+                        profileId = ProfileId.PROFILE_A,
+                        label = "Browser 1",
+                        accent = ElectricCobalt,
+                        initialUrl = savedUrlA ?: IsolationTestHtml.LAUNCHPAD_URL_A,
+                        controller = controller,
+                        state = browserA,
+                        recreationGeneration = genA,
+                        isExpanded = expandedBrowser == ProfileId.PROFILE_A,
+                        isHidden = expandedBrowser == ProfileId.PROFILE_B,
+                        isAutomationActive = activeAutomationProfile == ProfileId.PROFILE_A,
+                        onToggleExpand = { onToggleExpand(ProfileId.PROFILE_A) },
+                        onNavigateUrl = { onNavigateUrl(ProfileId.PROFILE_A, it) },
+                        onLoadQuickSite = { onLoadQuickSite(ProfileId.PROFILE_A, it) },
+                        onGoBack = { onGoBack(ProfileId.PROFILE_A) },
+                        onGoForward = { onGoForward(ProfileId.PROFILE_A) },
+                        onReload = { onReload(ProfileId.PROFILE_A) },
+                        onClearPageError = { onClearPageError(ProfileId.PROFILE_A) },
+                        onManualRecoverRenderer = { onManualRecoverRenderer(ProfileId.PROFILE_A) },
+                        onRequestClearSession = { onRequestClearSession(ProfileId.PROFILE_A) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    BrowserInitPlaceholder(
+                        label = "Profile 1",
+                        accent = ElectricCobalt,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
 
-            if (mountBrowserA) {
-                SingleBrowserPane(
-                    profileId = ProfileId.PROFILE_A,
-                    label = "Browser 1",
-                    accent = ElectricCobalt,
-                    initialUrl = savedUrlA ?: IsolationTestHtml.LAUNCHPAD_URL_A,
-                    controller = controller,
-                    state = browserA,
-                    recreationGeneration = genA,
-                    isExpanded = expandedBrowser == ProfileId.PROFILE_A,
-                    isHidden = expandedBrowser == ProfileId.PROFILE_B,
-                    isAutomationActive = activeAutomationProfile == ProfileId.PROFILE_A,
-                    onToggleExpand = { onToggleExpand(ProfileId.PROFILE_A) },
-                    onNavigateUrl = { onNavigateUrl(ProfileId.PROFILE_A, it) },
-                    onLoadQuickSite = { onLoadQuickSite(ProfileId.PROFILE_A, it) },
-                    onGoBack = { onGoBack(ProfileId.PROFILE_A) },
-                    onGoForward = { onGoForward(ProfileId.PROFILE_A) },
-                    onReload = { onReload(ProfileId.PROFILE_A) },
-                    onClearPageError = { onClearPageError(ProfileId.PROFILE_A) },
-                    onManualRecoverRenderer = { onManualRecoverRenderer(ProfileId.PROFILE_A) },
-                    onRequestClearSession = { onRequestClearSession(ProfileId.PROFILE_A) },
-                    modifier = paneAModifier
+                // Slot 1: Draggable split resize handle (horizontal bar when stacked, vertical bar when side-by-side)
+                SplitResizeHandle(
+                    isStacked = isStackedLayout,
+                    isVisible = expandedBrowser == null,
+                    isDragging = isDraggingSplit,
+                    axisSizePx = if (isStackedLayout) totalHeightPx else totalWidthPx,
+                    onDragStart = { isDraggingSplit = true },
+                    onDragEnd = { isDraggingSplit = false },
+                    onDragDeltaFraction = onSplitDragDelta,
+                    onDoubleTapReset = onSplitReset
                 )
-            } else {
-                BrowserInitPlaceholder(
-                    label = "Profile 1",
-                    accent = ElectricCobalt,
-                    modifier = paneAModifier
-                )
-            }
 
-            // Draggable vertical splitter between Browser 1 and Browser 2 in split mode
-            if (expandedBrowser == null) {
-                Box(
-                    modifier = Modifier
-                        .width(14.dp)
-                        .fillMaxHeight()
-                        .pointerInput(totalWidthPx) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { isDraggingSplit = true },
-                                onDragEnd = { isDraggingSplit = false },
-                                onDragCancel = { isDraggingSplit = false }
-                            ) { change, dragAmount ->
-                                change.consume()
-                                onSplitDragDelta(dragAmount / totalWidthPx)
-                            }
-                        }
-                        .pointerInput(Unit) {
-                            detectTapGestures(onDoubleTap = { onSplitReset() })
-                        }
-                        .testTag("browser_split_handle"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(if (isDraggingSplit) 5.dp else 4.dp)
-                            .height(if (isDraggingSplit) 64.dp else 46.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                brush = Brush.verticalGradient(
-                                    colors = if (isDraggingSplit) {
-                                        listOf(ElectricCobalt, TealCyan)
-                                    } else {
-                                        listOf(
-                                            ElectricCobalt.copy(alpha = 0.5f),
-                                            OutlineDark,
-                                            TealCyan.copy(alpha = 0.5f)
-                                        )
-                                    }
-                                )
-                            )
+                // Slot 2: Browser 2 (Profile B)
+                if (mountBrowserB) {
+                    SingleBrowserPane(
+                        profileId = ProfileId.PROFILE_B,
+                        label = "Browser 2",
+                        accent = TealCyan,
+                        initialUrl = savedUrlB ?: IsolationTestHtml.LAUNCHPAD_URL_B,
+                        controller = controller,
+                        state = browserB,
+                        recreationGeneration = genB,
+                        isExpanded = expandedBrowser == ProfileId.PROFILE_B,
+                        isHidden = expandedBrowser == ProfileId.PROFILE_A,
+                        isAutomationActive = activeAutomationProfile == ProfileId.PROFILE_B,
+                        onToggleExpand = { onToggleExpand(ProfileId.PROFILE_B) },
+                        onNavigateUrl = { onNavigateUrl(ProfileId.PROFILE_B, it) },
+                        onLoadQuickSite = { onLoadQuickSite(ProfileId.PROFILE_B, it) },
+                        onGoBack = { onGoBack(ProfileId.PROFILE_B) },
+                        onGoForward = { onGoForward(ProfileId.PROFILE_B) },
+                        onReload = { onReload(ProfileId.PROFILE_B) },
+                        onClearPageError = { onClearPageError(ProfileId.PROFILE_B) },
+                        onManualRecoverRenderer = { onManualRecoverRenderer(ProfileId.PROFILE_B) },
+                        onRequestClearSession = { onRequestClearSession(ProfileId.PROFILE_B) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    BrowserInitPlaceholder(
+                        label = "Profile 2",
+                        accent = TealCyan,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
             }
+        ) { measurables, constraints ->
+            val width = constraints.maxWidth.coerceAtLeast(0)
+            val height = constraints.maxHeight.coerceAtLeast(0)
+            val ratio = splitRatio.coerceIn(0.25f, 0.75f)
+            val zeroConstraints = Constraints.fixed(0, 0)
 
-            val paneBModifier = when (expandedBrowser) {
-                ProfileId.PROFILE_A -> Modifier.size(0.dp)
-                ProfileId.PROFILE_B -> Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                null -> Modifier
-                    .weight((1f - splitRatio).coerceIn(0.25f, 0.75f))
-                    .fillMaxHeight()
+            when (expandedBrowser) {
+                ProfileId.PROFILE_A -> {
+                    val paneA = measurables[0].measure(Constraints.fixed(width, height))
+                    val handle = measurables[1].measure(zeroConstraints)
+                    val paneB = measurables[2].measure(zeroConstraints)
+                    layout(width, height) {
+                        paneA.placeRelative(0, 0)
+                        handle.placeRelative(0, 0)
+                        paneB.placeRelative(0, 0)
+                    }
+                }
+
+                ProfileId.PROFILE_B -> {
+                    val paneA = measurables[0].measure(zeroConstraints)
+                    val handle = measurables[1].measure(zeroConstraints)
+                    val paneB = measurables[2].measure(Constraints.fixed(width, height))
+                    layout(width, height) {
+                        paneA.placeRelative(0, 0)
+                        handle.placeRelative(0, 0)
+                        paneB.placeRelative(0, 0)
+                    }
+                }
+
+                null -> {
+                    if (isStackedLayout) {
+                        val handleH = handleThicknessPx.coerceAtMost(height)
+                        val usableH = (height - handleH).coerceAtLeast(0)
+                        val heightA = (usableH * ratio).roundToInt().coerceIn(0, usableH)
+                        val heightB = (usableH - heightA).coerceAtLeast(0)
+                        val paneA = measurables[0].measure(Constraints.fixed(width, heightA))
+                        val handle = measurables[1].measure(Constraints.fixed(width, handleH))
+                        val paneB = measurables[2].measure(Constraints.fixed(width, heightB))
+                        layout(width, height) {
+                            paneA.placeRelative(0, 0)
+                            handle.placeRelative(0, heightA)
+                            paneB.placeRelative(0, heightA + handleH)
+                        }
+                    } else {
+                        val handleW = handleThicknessPx.coerceAtMost(width)
+                        val usableW = (width - handleW).coerceAtLeast(0)
+                        val widthA = (usableW * ratio).roundToInt().coerceIn(0, usableW)
+                        val widthB = (usableW - widthA).coerceAtLeast(0)
+                        val paneA = measurables[0].measure(Constraints.fixed(widthA, height))
+                        val handle = measurables[1].measure(Constraints.fixed(handleW, height))
+                        val paneB = measurables[2].measure(Constraints.fixed(widthB, height))
+                        layout(width, height) {
+                            paneA.placeRelative(0, 0)
+                            handle.placeRelative(widthA, 0)
+                            paneB.placeRelative(widthA + handleW, 0)
+                        }
+                    }
+                }
             }
+        }
+    }
+}
 
-            if (mountBrowserB) {
-                SingleBrowserPane(
-                    profileId = ProfileId.PROFILE_B,
-                    label = "Browser 2",
-                    accent = TealCyan,
-                    initialUrl = savedUrlB ?: IsolationTestHtml.LAUNCHPAD_URL_B,
-                    controller = controller,
-                    state = browserB,
-                    recreationGeneration = genB,
-                    isExpanded = expandedBrowser == ProfileId.PROFILE_B,
-                    isHidden = expandedBrowser == ProfileId.PROFILE_A,
-                    isAutomationActive = activeAutomationProfile == ProfileId.PROFILE_B,
-                    onToggleExpand = { onToggleExpand(ProfileId.PROFILE_B) },
-                    onNavigateUrl = { onNavigateUrl(ProfileId.PROFILE_B, it) },
-                    onLoadQuickSite = { onLoadQuickSite(ProfileId.PROFILE_B, it) },
-                    onGoBack = { onGoBack(ProfileId.PROFILE_B) },
-                    onGoForward = { onGoForward(ProfileId.PROFILE_B) },
-                    onReload = { onReload(ProfileId.PROFILE_B) },
-                    onClearPageError = { onClearPageError(ProfileId.PROFILE_B) },
-                    onManualRecoverRenderer = { onManualRecoverRenderer(ProfileId.PROFILE_B) },
-                    onRequestClearSession = { onRequestClearSession(ProfileId.PROFILE_B) },
-                    modifier = paneBModifier
-                )
+@Composable
+private fun SplitResizeHandle(
+    isStacked: Boolean,
+    isVisible: Boolean,
+    isDragging: Boolean,
+    axisSizePx: Float,
+    onDragStart: () -> Unit,
+    onDragEnd: () -> Unit,
+    onDragDeltaFraction: (Float) -> Unit,
+    onDoubleTapReset: () -> Unit
+) {
+    if (!isVisible) {
+        Box(modifier = Modifier.size(0.dp))
+        return
+    }
+
+    val dragModifier = Modifier
+        .fillMaxSize()
+        .pointerInput(isStacked, axisSizePx) {
+            if (isStacked) {
+                detectVerticalDragGestures(
+                    onDragStart = { onDragStart() },
+                    onDragEnd = { onDragEnd() },
+                    onDragCancel = { onDragEnd() }
+                ) { change, dragAmount ->
+                    change.consume()
+                    onDragDeltaFraction(dragAmount / axisSizePx)
+                }
             } else {
-                BrowserInitPlaceholder(
-                    label = "Profile 2",
-                    accent = TealCyan,
-                    modifier = paneBModifier
-                )
+                detectHorizontalDragGestures(
+                    onDragStart = { onDragStart() },
+                    onDragEnd = { onDragEnd() },
+                    onDragCancel = { onDragEnd() }
+                ) { change, dragAmount ->
+                    change.consume()
+                    onDragDeltaFraction(dragAmount / axisSizePx)
+                }
             }
+        }
+        .pointerInput(Unit) {
+            detectTapGestures(onDoubleTap = { onDoubleTapReset() })
+        }
+        .testTag("browser_split_handle")
+
+    Box(
+        modifier = dragModifier,
+        contentAlignment = Alignment.Center
+    ) {
+        val pillColors = if (isDragging) {
+            listOf(ElectricCobalt, TealCyan)
+        } else {
+            listOf(
+                ElectricCobalt.copy(alpha = 0.55f),
+                OutlineDark,
+                TealCyan.copy(alpha = 0.55f)
+            )
+        }
+        if (isStacked) {
+            Box(
+                modifier = Modifier
+                    .width(if (isDragging) 74.dp else 54.dp)
+                    .height(if (isDragging) 5.dp else 4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(brush = Brush.horizontalGradient(colors = pillColors))
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .width(if (isDragging) 5.dp else 4.dp)
+                    .height(if (isDragging) 64.dp else 46.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(brush = Brush.verticalGradient(colors = pillColors))
+            )
         }
     }
 }

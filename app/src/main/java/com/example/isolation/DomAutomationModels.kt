@@ -43,10 +43,21 @@ data class DomProbeSnapshot(
     val stopButtonVisible: Boolean = false,
     val messageCount: Int = 0,
     val latestResponseText: String = "",
+    val latestResponseTail: String = "",
     val latestResponseLength: Int = 0,
     val latestResponseHash: String = "",
     val probeError: String? = null
-)
+) {
+    /** True ending snippet of the response, even when it exceeds [DomAutomationScripts.MAX_PROBE_RESPONSE_CHARS]. */
+    fun effectiveResponseTail(): String = latestResponseTail.ifBlank { latestResponseText }
+
+    fun containsMarker(marker: String): Boolean {
+        val clean = marker.trim()
+        if (clean.isEmpty()) return false
+        return latestResponseText.contains(clean, ignoreCase = true) ||
+            latestResponseTail.contains(clean, ignoreCase = true)
+    }
+}
 
 data class DomActionResult(
     val ok: Boolean,
@@ -91,10 +102,19 @@ enum class ContinuationDecision {
  */
 object ResponseStabilityEvaluator {
 
-    fun normalizeHash(text: String): String {
-        val normalized = text.trim().replace(Regex("\\s+"), " ")
-        if (normalized.isEmpty()) return ""
-        return "${normalized.length}:${normalized.hashCode()}"
+    fun normalizeHash(
+        text: String,
+        fullLength: Int = text.length,
+        tail: String = ""
+    ): String {
+        val normalizedHead = text.trim().replace(Regex("\\s+"), " ")
+        val normalizedTail = tail.trim().replace(Regex("\\s+"), " ")
+        if (normalizedHead.isEmpty() && normalizedTail.isEmpty()) return ""
+        return if (normalizedTail.isEmpty() && fullLength <= text.length) {
+            "${normalizedHead.length}:${normalizedHead.hashCode()}"
+        } else {
+            "$fullLength:${normalizedHead.hashCode()}:${normalizedTail.hashCode()}"
+        }
     }
 
     fun evaluateStep(
@@ -115,8 +135,7 @@ object ResponseStabilityEvaluator {
         if (unchangedDurationMs < stabilityWindowMs) {
             return ContinuationDecision.WAIT_STABILIZING
         }
-        val marker = completionMarker.trim()
-        if (marker.isNotEmpty() && probe.latestResponseText.contains(marker, ignoreCase = true)) {
+        if (probe.containsMarker(completionMarker)) {
             return ContinuationDecision.STOP_COMPLETED_MARKER
         }
         if (lastSentAfterHash != null && probe.latestResponseHash == lastSentAfterHash) {

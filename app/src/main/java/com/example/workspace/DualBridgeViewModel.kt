@@ -95,6 +95,7 @@ class DualBridgeViewModel(
             _uiState.update { state ->
                 state.copy(
                     splitRatio = saved.splitRatio,
+                    splitLayoutMode = SplitLayoutMode.fromStorageKey(saved.splitLayoutModeKey),
                     keepScreenAwake = saved.keepScreenAwake,
                     savedUrlA = saved.lastUrlA,
                     savedUrlB = saved.lastUrlB,
@@ -315,6 +316,29 @@ class DualBridgeViewModel(
         }
     }
 
+    fun toggleSplitOrientation() {
+        val nextMode = if (_uiState.value.splitLayoutMode == SplitLayoutMode.STACKED) {
+            SplitLayoutMode.SIDE_BY_SIDE
+        } else {
+            SplitLayoutMode.STACKED
+        }
+        setSplitLayoutMode(nextMode, showFeedback = true)
+    }
+
+    fun setSplitLayoutMode(mode: SplitLayoutMode, showFeedback: Boolean = true) {
+        _uiState.update { it.copy(splitLayoutMode = mode, expandedBrowser = null) }
+        viewModelScope.launch {
+            prefsStore.saveSplitLayoutMode(mode.storageKey)
+        }
+        if (showFeedback) {
+            val msg = when (mode) {
+                SplitLayoutMode.STACKED -> "Top to Bottom layout — drag divider to resize"
+                SplitLayoutMode.SIDE_BY_SIDE -> "Side by Side layout — drag divider to resize"
+            }
+            showToast(msg)
+        }
+    }
+
     fun toggleExpandBrowser(profileId: ProfileId?) {
         _uiState.update { state ->
             state.copy(expandedBrowser = if (state.expandedBrowser == profileId) null else profileId)
@@ -323,6 +347,16 @@ class DualBridgeViewModel(
 
     fun toggleDockExpanded() {
         _uiState.update { it.copy(isDockExpanded = !it.isDockExpanded) }
+    }
+
+    fun setDockExpanded(expanded: Boolean) {
+        _uiState.update { state ->
+            if (state.isDockExpanded == expanded) state else state.copy(isDockExpanded = expanded)
+        }
+    }
+
+    fun notifyUserMessage(message: String) {
+        showToast(message)
     }
 
     fun selectDockTab(tab: WorkspaceDockTab) {
@@ -442,7 +476,13 @@ class DualBridgeViewModel(
                     showToast("No visible AI response found in ${source.label}")
                 } else {
                     _uiState.update { it.copy(bridgeDraft = probe.latestResponseText) }
-                    showToast("Extracted ${probe.latestResponseLength} chars from ${source.label}")
+                    val extractedCount = probe.latestResponseText.length
+                    val msg = if (probe.latestResponseLength > extractedCount) {
+                        "Extracted $extractedCount of ${probe.latestResponseLength} chars from ${source.label}"
+                    } else {
+                        "Extracted $extractedCount chars from ${source.label}"
+                    }
+                    showToast(msg)
                 }
             } finally {
                 _uiState.update { it.copy(isBridgeBusy = false) }
@@ -848,14 +888,14 @@ class DualBridgeViewModel(
                         }
 
                         TaskerStepDecision.PAUSE_WAITING_FOR_USER -> {
-                            val detail = CompletionClassifier.detectClarifyingQuestion(probe.latestResponseText)
+                            val detail = CompletionClassifier.detectClarifyingQuestion(probe.effectiveResponseTail())
                                 ?: "${monitoredProfile.label} asked a question — waiting for your answer"
                             finishTasker(taskId, TaskRunStatus.WAITING_FOR_USER, sentCount, lastObservedHash, detail)
                             break
                         }
 
                         TaskerStepDecision.PAUSE_ERROR_DETECTED -> {
-                            val detail = CompletionClassifier.detectErrorBanner(probe.latestResponseText)
+                            val detail = CompletionClassifier.detectErrorBanner(probe.effectiveResponseTail())
                                 ?: "${monitoredProfile.label} reported an error — paused safely"
                             finishTasker(taskId, TaskRunStatus.PAUSED, sentCount, lastObservedHash, detail)
                             break

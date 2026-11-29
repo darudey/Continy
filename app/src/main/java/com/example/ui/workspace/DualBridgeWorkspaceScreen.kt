@@ -1,13 +1,19 @@
 package com.example.ui.workspace
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -20,6 +26,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -29,6 +36,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -49,6 +57,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -75,13 +84,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -93,7 +108,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.local.PresetCategory
 import com.example.engine.TaskerMode
+import com.example.isolation.PendingSafDownload
 import com.example.isolation.ProfileId
+import com.example.isolation.WebDownloadKind
+import com.example.isolation.WebDownloadPolicy
+import com.example.isolation.WebDownloadSaver
+import com.example.isolation.WebFileChooserKind
 import com.example.setup.PhoneSetupChecker
 import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.AmberSignal
@@ -109,7 +129,12 @@ import com.example.ui.theme.SurfaceContainerLow
 import com.example.ui.theme.SurfaceContainerLowest
 import com.example.ui.theme.TealCyan
 import com.example.workspace.DualBridgeViewModel
+import com.example.workspace.SplitLayoutMode
+import com.example.workspace.SplitLayoutPolicy
 import com.example.workspace.WorkspaceDockTab
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun DualBridgeWorkspaceScreen(
@@ -160,6 +185,277 @@ fun DualBridgeWorkspaceScreen(
         }
     }
 
+    // Zero-permission Android Photo Picker & SAF document upload launchers for WebView <input type="file">
+    val photoSingleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        viewModel.webViewController.submitFileChooserResult(uri?.let { arrayOf(it) })
+    }
+    val photoMultipleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
+    ) { uris ->
+        viewModel.webViewController.submitFileChooserResult(
+            uris.takeIf { it.isNotEmpty() }?.toTypedArray()
+        )
+    }
+    val docSingleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        viewModel.webViewController.submitFileChooserResult(uri?.let { arrayOf(it) })
+    }
+    val docMultipleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        viewModel.webViewController.submitFileChooserResult(
+            uris.takeIf { it.isNotEmpty() }?.toTypedArray()
+        )
+    }
+
+    val downloadScope = rememberCoroutineScope()
+    var pendingSafDownload by remember { mutableStateOf<PendingSafDownload?>(null) }
+
+    // Zero-permission SAF CreateDocument launcher (used on Android 7–9 or as fallback)
+    val createDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { targetUri ->
+        val pending = pendingSafDownload
+        pendingSafDownload = null
+        if (targetUri == null || pending == null) return@rememberLauncherForActivityResult
+        downloadScope.launch {
+            val result = if (pending.inlineBytes != null) {
+                WebDownloadSaver.writeBytesToSafUri(
+                    context = context,
+                    targetUri = targetUri,
+                    fileName = pending.fileName,
+                    bytes = pending.inlineBytes
+                )
+            } else {
+                WebDownloadSaver.downloadHttpsToSafUri(
+                    context = context,
+                    targetUri = targetUri,
+                    pending = pending
+                )
+            }
+            viewModel.notifyUserMessage(
+                result.fold(
+                    onSuccess = { it },
+                    onFailure = { "Download failed: ${it.message ?: "Unable to save file"}" }
+                )
+            )
+        }
+    }
+
+    fun launchSafSave(pending: PendingSafDownload) {
+        pendingSafDownload = pending
+        runCatching {
+            createDocumentLauncher.launch(pending.fileName)
+        }.onFailure {
+            pendingSafDownload = null
+            viewModel.notifyUserMessage("No file saver available on this device")
+        }
+    }
+
+    fun saveInlineBytes(fileName: String, mimeType: String, bytes: ByteArray) {
+        val ext = WebDownloadPolicy.extensionForMimeType(mimeType)
+        val refinedName = if (fileName.endsWith(".bin") && ext.isNotBlank()) {
+            fileName.removeSuffix(".bin") + ".$ext"
+        } else {
+            fileName
+        }
+        downloadScope.launch {
+            if (WebDownloadSaver.canSaveDirectlyToDownloads()) {
+                val directResult = WebDownloadSaver.saveBytesToDownloadsDirect(
+                    context = context,
+                    fileName = refinedName,
+                    mimeType = mimeType,
+                    bytes = bytes
+                )
+                directResult.onSuccess { msg ->
+                    viewModel.notifyUserMessage(msg)
+                    return@launch
+                }
+            }
+            launchSafSave(
+                PendingSafDownload(
+                    fileName = refinedName,
+                    mimeType = mimeType,
+                    inlineBytes = bytes
+                )
+            )
+        }
+    }
+
+    DisposableEffect(viewModel.webViewController) {
+        viewModel.webViewController.setFileChooserHandler { request ->
+            val mimeArray = request.mimeTypes.ifEmpty { listOf("*/*") }.toTypedArray()
+            val launchedPhotoPicker = when (request.kind) {
+                WebFileChooserKind.PHOTO_PICKER_IMAGES -> runCatching {
+                    val mediaReq = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    if (request.allowMultiple) photoMultipleLauncher.launch(mediaReq)
+                    else photoSingleLauncher.launch(mediaReq)
+                }.isSuccess
+
+                WebFileChooserKind.PHOTO_PICKER_VISUAL_MEDIA -> runCatching {
+                    val mediaReq = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                    if (request.allowMultiple) photoMultipleLauncher.launch(mediaReq)
+                    else photoSingleLauncher.launch(mediaReq)
+                }.isSuccess
+
+                WebFileChooserKind.DOCUMENT_PICKER -> false
+            }
+
+            if (!launchedPhotoPicker) {
+                runCatching {
+                    if (request.allowMultiple) docMultipleLauncher.launch(mimeArray)
+                    else docSingleLauncher.launch(mimeArray)
+                }.onFailure {
+                    viewModel.webViewController.submitFileChooserResult(null)
+                    viewModel.notifyUserMessage("No file picker available on this device")
+                }
+            }
+        }
+
+        viewModel.webViewController.setDownloadHandler { request ->
+            when (request.kind) {
+                WebDownloadKind.UNSUPPORTED -> {
+                    viewModel.notifyUserMessage("Blocked unsupported download link")
+                }
+
+                WebDownloadKind.HTTPS -> {
+                    val cookie = viewModel.webViewController.getProfileCookieForHttpsUrl(
+                        id = request.profileId,
+                        url = request.url
+                    )
+                    if (WebDownloadSaver.canSaveDirectlyToDownloads()) {
+                        val direct = WebDownloadSaver.enqueueHttpsDownloadDirect(
+                            context = context,
+                            request = request,
+                            cookieHeader = cookie
+                        )
+                        direct.onSuccess { msg ->
+                            viewModel.notifyUserMessage(msg)
+                            return@setDownloadHandler
+                        }
+                    }
+                    launchSafSave(
+                        PendingSafDownload(
+                            fileName = request.fileName,
+                            mimeType = request.mimeType,
+                            httpsUrl = request.url,
+                            cookieHeader = cookie,
+                            userAgent = request.userAgent
+                        )
+                    )
+                }
+
+                WebDownloadKind.DATA -> {
+                    downloadScope.launch {
+                        val parsed = withContext(Dispatchers.Default) {
+                            WebDownloadPolicy.parseDataUrl(request.url)
+                        }
+                        if (parsed == null) {
+                            viewModel.notifyUserMessage("Could not decode downloaded file")
+                        } else {
+                            val mime = if (request.mimeType == "application/octet-stream") {
+                                parsed.mimeType
+                            } else {
+                                request.mimeType
+                            }
+                            saveInlineBytes(request.fileName, mime, parsed.bytes)
+                        }
+                    }
+                }
+
+                WebDownloadKind.BLOB -> {
+                    viewModel.notifyUserMessage("Preparing ${request.fileName}...")
+                    viewModel.webViewController.fetchBlobInWebView(
+                        id = request.profileId,
+                        blobUrl = request.url
+                    ) { result ->
+                        result.onSuccess { parsed ->
+                            val mime = if (request.mimeType == "application/octet-stream") {
+                                parsed.mimeType
+                            } else {
+                                request.mimeType
+                            }
+                            saveInlineBytes(request.fileName, mime, parsed.bytes)
+                        }.onFailure { err ->
+                            viewModel.notifyUserMessage(
+                                "Download failed: ${err.message ?: "Unable to read file"}"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        onDispose {
+            viewModel.webViewController.setFileChooserHandler(null)
+            viewModel.webViewController.setDownloadHandler(null)
+        }
+    }
+
+    // Auto-collapse the bottom dock when the keyboard opens (or is already open) for a WebView chat box.
+    // Clear Compose dock focus immediately whenever either native WebView is touched or receives Android View focus.
+    val focusManager = LocalFocusManager.current
+    var dockHasInputFocus by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
+    val latestImeVisible by rememberUpdatedState(isImeVisible)
+    val latestDockExpanded by rememberUpdatedState(state.isDockExpanded)
+
+    DisposableEffect(viewModel.webViewController, focusManager) {
+        viewModel.webViewController.setOnWebViewFocusedHandler {
+            if (dockHasInputFocus) {
+                dockHasInputFocus = false
+                runCatching { focusManager.clearFocus(force = true) }
+            }
+            if (latestImeVisible && latestDockExpanded) {
+                viewModel.setDockExpanded(false)
+            }
+        }
+        onDispose {
+            viewModel.webViewController.setOnWebViewFocusedHandler(null)
+        }
+    }
+    var wasImeVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(isImeVisible) {
+        val webViewHoldsFocus = viewModel.webViewController.hasWebViewFocus()
+        if (webViewHoldsFocus && dockHasInputFocus) {
+            dockHasInputFocus = false
+            runCatching { focusManager.clearFocus(force = true) }
+        }
+        if (isImeVisible && !wasImeVisible && (!dockHasInputFocus || webViewHoldsFocus) && state.isDockExpanded) {
+            viewModel.setDockExpanded(false)
+        }
+        wasImeVisible = isImeVisible
+    }
+
+    // Accidental Back-exit guard: collapse dock first, confirm if Tasker/Relay is running, or double-tap to exit
+    var showActiveTaskExitDialog by remember { mutableStateOf(false) }
+    var lastBackPressMs by remember { mutableStateOf(0L) }
+    val hostActivity = remember(context) { context.findHostActivity() }
+
+    BackHandler(enabled = state.expandedBrowser == null && !state.showPhoneSetupOverlay) {
+        when {
+            state.isDockExpanded -> {
+                viewModel.setDockExpanded(false)
+            }
+            state.tasker.isRunning -> {
+                showActiveTaskExitDialog = true
+            }
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMs <= 2000L) {
+                    hostActivity?.finish()
+                } else {
+                    lastBackPressMs = now
+                    viewModel.notifyUserMessage("Press Back again to exit DualBridge")
+                }
+            }
+        }
+    }
+
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ ->
@@ -188,6 +484,8 @@ fun DualBridgeWorkspaceScreen(
         viewModel.clearToast()
     }
 
+    val isStackedLayout = SplitLayoutPolicy.resolveStacked(state.splitLayoutMode)
+
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
         containerColor = ObsidianBackground,
@@ -197,6 +495,7 @@ fun DualBridgeWorkspaceScreen(
                 isOnline = state.isOnline,
                 isSignedIn = isSignedIn,
                 cloudSyncStatus = state.cloudSyncStatus,
+                isStackedLayout = isStackedLayout,
                 keepScreenAwake = state.keepScreenAwake,
                 phoneSetupNeedsAttention = phoneReadiness.hasPendingRecommendations,
                 taskerRunning = state.tasker.isRunning,
@@ -208,29 +507,30 @@ fun DualBridgeWorkspaceScreen(
                 taskerIsRelay = state.tasker.mode == TaskerMode.AUTO_RELAY,
                 userEmail = userEmail,
                 showAccountMenu = showAccountMenu,
-                onToggleKeepAwake = viewModel::toggleKeepScreenAwake,
-                onOpenDiagnostics = {
-                    phoneReadiness = PhoneSetupChecker.inspect(
-                        context = context,
-                        webViewMultiProfileReady = state.environment?.multiProfileAvailable == true,
-                        webViewVersion = state.environment?.webViewVersion.orEmpty()
-                    )
-                    viewModel.probeBothBrowsers()
-                    viewModel.setDiagnosticsSheetVisible(true)
-                },
-                onOpenCloudSyncDialog = {
-                    onClearAuthError()
-                    showCloudSyncDialog = true
-                },
-                onToggleAccountMenu = { showAccountMenu = !showAccountMenu },
-                onDismissAccountMenu = { showAccountMenu = false },
-                onSignOut = {
-                    showAccountMenu = false
-                    onSignOutClick()
-                }
-            )
-        }
-    ) { innerPadding ->
+                onToggleSplitOrientation = viewModel::toggleSplitOrientation,
+                    onToggleKeepAwake = viewModel::toggleKeepScreenAwake,
+                    onOpenDiagnostics = {
+                        phoneReadiness = PhoneSetupChecker.inspect(
+                            context = context,
+                            webViewMultiProfileReady = state.environment?.multiProfileAvailable == true,
+                            webViewVersion = state.environment?.webViewVersion.orEmpty()
+                        )
+                        viewModel.probeBothBrowsers()
+                        viewModel.setDiagnosticsSheetVisible(true)
+                    },
+                    onOpenCloudSyncDialog = {
+                        onClearAuthError()
+                        showCloudSyncDialog = true
+                    },
+                    onToggleAccountMenu = { showAccountMenu = !showAccountMenu },
+                    onDismissAccountMenu = { showAccountMenu = false },
+                    onSignOut = {
+                        showAccountMenu = false
+                        onSignOutClick()
+                    }
+                )
+            }
+        ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -325,6 +625,7 @@ fun DualBridgeWorkspaceScreen(
                 genA = generations[ProfileId.PROFILE_A] ?: 0,
                 genB = generations[ProfileId.PROFILE_B] ?: 0,
                 splitRatio = state.splitRatio,
+                isStackedLayout = isStackedLayout,
                 expandedBrowser = state.expandedBrowser,
                 savedUrlA = state.savedUrlA,
                 savedUrlB = state.savedUrlB,
@@ -361,7 +662,9 @@ fun DualBridgeWorkspaceScreen(
                     1.dp,
                     if (state.tasker.isRunning) dockAccent.copy(alpha = 0.72f) else OutlineDark.copy(alpha = 0.85f)
                 ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { dockHasInputFocus = it.hasFocus }
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     // Subtle accent top sheen + tactile grip handle
@@ -509,7 +812,7 @@ fun DualBridgeWorkspaceScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 296.dp)
+                                    .heightIn(max = if (isImeVisible) 216.dp else 296.dp)
                                     .verticalScroll(rememberScrollState())
                             ) {
                                 AnimatedContent(
@@ -651,6 +954,46 @@ fun DualBridgeWorkspaceScreen(
                         value = "Notifications ${if (phoneReadiness.notificationsAllowed) "On" else "Off"} • Battery ${if (phoneReadiness.batteryUnrestricted) "Unrestricted" else "Optimized"}",
                         ok = phoneReadiness.notificationsAllowed && phoneReadiness.batteryUnrestricted
                     )
+                    DiagnosticRow(
+                        label = "Split Layout",
+                        value = if (state.splitLayoutMode == SplitLayoutMode.STACKED) {
+                            "Top to Bottom (Mobile option)"
+                        } else {
+                            "Side by Side (Default)"
+                        },
+                        ok = true
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SplitLayoutMode.entries.forEach { mode ->
+                            val selected = state.splitLayoutMode == mode
+                            val accent = if (mode == SplitLayoutMode.STACKED) TealCyan else ElectricCobalt
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) accent.copy(alpha = 0.2f) else SurfaceContainerLowest,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) accent else OutlineDark
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clickable { viewModel.setSplitLayoutMode(mode) }
+                                    .testTag("dialog_split_mode_${mode.storageKey}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = mode.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
                     OutlinedButton(
                         onClick = viewModel::openPhoneSetup,
                         border = BorderStroke(
@@ -769,6 +1112,70 @@ fun DualBridgeWorkspaceScreen(
             }
         )
     }
+
+    // Active Tasker / Relay Back-Exit Confirmation Dialog
+    if (showActiveTaskExitDialog) {
+        val modeLabel = if (state.tasker.mode == TaskerMode.AUTO_RELAY) "Auto-Relay" else "Auto-Continuation"
+        AlertDialog(
+            onDismissRequest = { showActiveTaskExitDialog = false },
+            containerColor = SurfaceContainer,
+            title = {
+                Text(
+                    text = "$modeLabel is still running",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = "You can keep DualBridge running in the background while you use other apps, or pause safely and exit without losing your checkpoint.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showActiveTaskExitDialog = false
+                        hostActivity?.moveTaskToBack(true)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ElectricCobalt,
+                        contentColor = Color(0xFF051937)
+                    ),
+                    modifier = Modifier.testTag("active_task_keep_background_button")
+                ) {
+                    Text("Run in Background", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            showActiveTaskExitDialog = false
+                            viewModel.pauseTasker("Paused before exit")
+                            hostActivity?.finish()
+                        },
+                        modifier = Modifier.testTag("active_task_pause_exit_button")
+                    ) {
+                        Text("Pause & Exit", color = CoralError)
+                    }
+                    TextButton(
+                        onClick = { showActiveTaskExitDialog = false },
+                        modifier = Modifier.testTag("active_task_stay_button")
+                    ) {
+                        Text("Stay")
+                    }
+                }
+            }
+        )
+    }
+}
+
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }
 
 @Composable
@@ -776,6 +1183,7 @@ private fun WorkspaceTopBar(
     isOnline: Boolean,
     isSignedIn: Boolean,
     cloudSyncStatus: String,
+    isStackedLayout: Boolean,
     keepScreenAwake: Boolean,
     phoneSetupNeedsAttention: Boolean,
     taskerRunning: Boolean,
@@ -783,6 +1191,7 @@ private fun WorkspaceTopBar(
     taskerIsRelay: Boolean,
     userEmail: String?,
     showAccountMenu: Boolean,
+    onToggleSplitOrientation: () -> Unit,
     onToggleKeepAwake: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onOpenCloudSyncDialog: () -> Unit,
@@ -790,201 +1199,242 @@ private fun WorkspaceTopBar(
     onDismissAccountMenu: () -> Unit,
     onSignOut: () -> Unit
 ) {
+    val splitIconRotation by animateFloatAsState(
+        targetValue = if (isStackedLayout) 0f else 90f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "splitIconRotation"
+    )
     Surface(
         color = SurfaceContainerLowest,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .padding(horizontal = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val isCompactPhone = maxWidth < 400.dp
+            val useIconOnlySyncChip = maxWidth < 375.dp || (taskerRunning && isCompactPhone)
+
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .padding(horizontal = if (isCompactPhone) 6.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(9.dp),
-                        color = SurfaceContainer,
-                        border = BorderStroke(1.dp, OutlineDark.copy(alpha = 0.8f))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
-                        ) {
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(ElectricCobalt))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.CompareArrows,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Box(Modifier.size(7.dp).clip(CircleShape).background(TealCyan))
-                        }
-                    }
-                    Text(
-                        text = "DualBridge",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    if (taskerRunning) {
-                        val badgeAccent = if (taskerIsRelay) TealCyan else AmberSignal
-                        val badgeContainer = if (taskerIsRelay) TealCyan.copy(alpha = 0.2f) else AmberContainer
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = badgeContainer,
-                            border = BorderStroke(1.dp, badgeAccent.copy(alpha = 0.55f))
+                            shape = RoundedCornerShape(9.dp),
+                            color = SurfaceContainer,
+                            border = BorderStroke(1.dp, OutlineDark.copy(alpha = 0.8f))
                         ) {
                             Row(
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp)
                             ) {
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(ElectricCobalt))
                                 Icon(
-                                    imageVector = if (taskerIsRelay) Icons.AutoMirrored.Filled.CompareArrows else Icons.Filled.PlayCircle,
+                                    imageVector = Icons.AutoMirrored.Filled.CompareArrows,
                                     contentDescription = null,
-                                    tint = badgeAccent,
-                                    modifier = Modifier.size(12.dp)
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(13.dp)
                                 )
-                                Text(
-                                    text = taskerBadgeText,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = badgeAccent,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Box(Modifier.size(7.dp).clip(CircleShape).background(TealCyan))
+                            }
+                        }
+                        // On compact smartphones, swap the brand wordmark for the live Tasker/Relay pill while running so neither clips
+                        if (!(taskerRunning && isCompactPhone)) {
+                            Text(
+                                text = "DualBridge",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (taskerRunning) {
+                            val badgeAccent = if (taskerIsRelay) TealCyan else AmberSignal
+                            val badgeContainer = if (taskerIsRelay) TealCyan.copy(alpha = 0.2f) else AmberContainer
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = badgeContainer,
+                                border = BorderStroke(1.dp, badgeAccent.copy(alpha = 0.55f))
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (taskerIsRelay) Icons.AutoMirrored.Filled.CompareArrows else Icons.Filled.PlayCircle,
+                                        contentDescription = null,
+                                        tint = badgeAccent,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = taskerBadgeText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = badgeAccent,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onToggleKeepAwake,
-                    modifier = Modifier.testTag("keep_awake_toggle")
-                ) {
-                    Icon(
-                        imageVector = if (keepScreenAwake) Icons.Filled.LightMode else Icons.Outlined.LightMode,
-                        contentDescription = if (keepScreenAwake) "Disable Keep Screen Awake" else "Enable Keep Screen Awake",
-                        tint = if (keepScreenAwake) AmberSignal else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                IconButton(
-                    onClick = onOpenDiagnostics,
-                    modifier = Modifier.testTag("diagnostics_health_button")
-                ) {
-                    Box {
-                        Icon(
-                            imageVector = Icons.Outlined.VerifiedUser,
-                            contentDescription = "Profile, Phone Setup & Bridge Health",
-                            tint = ElectricCobalt,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        if (phoneSetupNeedsAttention) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .align(Alignment.TopEnd)
-                                    .clip(CircleShape)
-                                    .background(AmberSignal)
-                            )
-                        }
-                    }
-                }
-
-                if (!isSignedIn) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = SurfaceContainerHigh,
-                        border = BorderStroke(1.dp, ElectricCobalt.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .clickable(onClick = onOpenCloudSyncDialog)
-                            .testTag("cloud_sync_sign_in_chip")
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.CloudSync,
-                                contentDescription = "Enable Cloud Sync",
-                                tint = ElectricCobalt,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Sync",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = ElectricCobalt
-                            )
-                        }
-                    }
-                } else {
-                    Box {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         IconButton(
-                            onClick = onToggleAccountMenu,
-                            modifier = Modifier.testTag("account_menu_button")
+                            onClick = onToggleSplitOrientation,
+                            modifier = Modifier.testTag("split_orientation_toggle")
                         ) {
                             Icon(
-                                imageVector = if (isOnline) Icons.Filled.CloudDone else Icons.Filled.CloudOff,
-                                contentDescription = cloudSyncStatus,
-                                tint = if (isOnline) EmeraldSuccess else CoralError,
+                                imageVector = Icons.Filled.Splitscreen,
+                                contentDescription = if (isStackedLayout) {
+                                    "Switch to Side-by-Side split"
+                                } else {
+                                    "Switch to Top and Bottom split"
+                                },
+                                tint = if (isStackedLayout) TealCyan else ElectricCobalt,
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .rotate(splitIconRotation)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = onToggleKeepAwake,
+                            modifier = Modifier.testTag("keep_awake_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (keepScreenAwake) Icons.Filled.LightMode else Icons.Outlined.LightMode,
+                                contentDescription = if (keepScreenAwake) "Disable Keep Screen Awake" else "Enable Keep Screen Awake",
+                                tint = if (keepScreenAwake) AmberSignal else MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        DropdownMenu(
-                            expanded = showAccountMenu,
-                            onDismissRequest = onDismissAccountMenu,
-                            containerColor = SurfaceContainerHigh
+
+                        IconButton(
+                            onClick = onOpenDiagnostics,
+                            modifier = Modifier.testTag("diagnostics_health_button")
                         ) {
-                            if (!userEmail.isNullOrBlank()) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = "Synced: $userEmail",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    },
-                                    onClick = {},
-                                    enabled = false
+                            Box {
+                                Icon(
+                                    imageVector = Icons.Outlined.VerifiedUser,
+                                    contentDescription = "Profile, Phone Setup & Bridge Health",
+                                    tint = ElectricCobalt,
+                                    modifier = Modifier.size(20.dp)
                                 )
+                                if (phoneSetupNeedsAttention) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(7.dp)
+                                            .align(Alignment.TopEnd)
+                                            .clip(CircleShape)
+                                            .background(AmberSignal)
+                                    )
+                                }
                             }
-                            DropdownMenuItem(
-                                text = { Text("Sign out (Keep local)", color = CoralError) },
-                                leadingIcon = {
-                                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = CoralError)
-                                },
-                                onClick = onSignOut,
-                                modifier = Modifier.testTag("sign_out_menu_item")
-                            )
+                        }
+
+                        if (!isSignedIn) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = SurfaceContainerHigh,
+                                border = BorderStroke(1.dp, ElectricCobalt.copy(alpha = 0.5f)),
+                                modifier = Modifier
+                                    .clickable(onClick = onOpenCloudSyncDialog)
+                                    .testTag("cloud_sync_sign_in_chip")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(
+                                        horizontal = if (useIconOnlySyncChip) 10.dp else 9.dp,
+                                        vertical = 8.dp
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CloudSync,
+                                        contentDescription = "Enable Cloud Sync",
+                                        tint = ElectricCobalt,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    if (!useIconOnlySyncChip) {
+                                        Text(
+                                            text = "Sync",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ElectricCobalt
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            Box {
+                                IconButton(
+                                    onClick = onToggleAccountMenu,
+                                    modifier = Modifier.testTag("account_menu_button")
+                                ) {
+                                    Icon(
+                                        imageVector = if (isOnline) Icons.Filled.CloudDone else Icons.Filled.CloudOff,
+                                        contentDescription = cloudSyncStatus,
+                                        tint = if (isOnline) EmeraldSuccess else CoralError,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = showAccountMenu,
+                                    onDismissRequest = onDismissAccountMenu,
+                                    containerColor = SurfaceContainerHigh
+                                ) {
+                                    if (!userEmail.isNullOrBlank()) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = "Synced: $userEmail",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            },
+                                            onClick = {},
+                                            enabled = false
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Sign out (Keep local)", color = CoralError) },
+                                        leadingIcon = {
+                                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = CoralError)
+                                        },
+                                        onClick = onSignOut,
+                                        modifier = Modifier.testTag("sign_out_menu_item")
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                ElectricCobalt.copy(alpha = 0.55f),
-                                OutlineDark.copy(alpha = 0.35f),
-                                TealCyan.copy(alpha = 0.55f)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    ElectricCobalt.copy(alpha = 0.55f),
+                                    OutlineDark.copy(alpha = 0.35f),
+                                    TealCyan.copy(alpha = 0.55f)
+                                )
                             )
                         )
-                    )
-            )
+                )
+            }
         }
     }
 }

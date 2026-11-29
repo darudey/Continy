@@ -33,12 +33,17 @@
     <string name="setup_action_notification_settings">Notification Settings</string>
 
     <string name="setup_step_battery_title">Unrestricted Background Battery</string>
-    <string name="setup_step_battery_desc">Prevents Android from sleeping or killing isolated browser tabs during long multi-batch runs. In App Info, open App battery usage and select Unrestricted.</string>
+    <string name="setup_step_battery_desc">Prevents your phone from sleeping or killing isolated browser tabs during long multi-batch runs.</string>
     <string name="setup_action_battery_settings">Open Battery Settings</string>
     <string name="setup_action_review_battery">Review Battery Settings</string>
 
     <string name="setup_step_awake_title">Keep Screen Awake</string>
     <string name="setup_step_awake_desc">Prevents AI web chats from stalling when the screen locks mid-generation. You can toggle this anytime from the top bar.</string>
+
+    <string name="setup_step_layout_title">Dual Browser Layout</string>
+    <string name="setup_step_layout_desc">Keep Side by Side as default, or switch to Top to Bottom for easier one-handed scrolling on phones. You can switch anytime from the top bar.</string>
+    <string name="setup_layout_side_by_side_hint">Default</string>
+    <string name="setup_layout_top_to_bottom_hint">Mobile Option</string>
 
     <string name="setup_step_pair_title">Choose Starting AI Workspace</string>
     <string name="setup_step_pair_desc">Pick what loads first in Browser 1 and Browser 2. Each pane keeps its own isolated cookies and logins.</string>

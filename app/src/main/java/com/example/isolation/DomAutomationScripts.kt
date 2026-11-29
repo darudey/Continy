@@ -9,6 +9,9 @@ import org.json.JSONObject
  */
 object DomAutomationScripts {
 
+    const val MAX_PROBE_RESPONSE_CHARS = 16_000
+    const val MAX_PROBE_TAIL_CHARS = 1_000
+
     fun probeDomJs(): String = """
         (function() {
           try {
@@ -197,6 +200,10 @@ object DomAutomationScripts {
             }
 
             var latestText = respNodes.length > 0 ? respNodes[respNodes.length - 1] : "";
+            var maxProbeChars = $MAX_PROBE_RESPONSE_CHARS;
+            var maxTailChars = $MAX_PROBE_TAIL_CHARS;
+            var clippedText = latestText.length > maxProbeChars ? latestText.slice(0, maxProbeChars) : latestText;
+            var responseTail = latestText.length > maxProbeChars ? latestText.slice(-maxTailChars) : "";
             return JSON.stringify({
               url: url,
               inputDetected: !!inputMatch,
@@ -206,7 +213,8 @@ object DomAutomationScripts {
               sendButtonEnabled: sendEnabled,
               stopButtonVisible: !!stopMatch,
               messageCount: respNodes.length,
-              latestResponseText: latestText.slice(0, 4000),
+              latestResponseText: clippedText,
+              latestResponseTail: responseTail,
               latestResponseLength: latestText.length
             });
           } catch (e) {

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Splitscreen
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
@@ -62,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -92,13 +94,16 @@ import com.example.ui.theme.SurfaceContainerHigh
 import com.example.ui.theme.SurfaceContainerLow
 import com.example.ui.theme.SurfaceContainerLowest
 import com.example.ui.theme.TealCyan
+import com.example.workspace.SplitLayoutMode
 
 @Composable
 fun FirstTimeSetupScreen(
     isFirstLaunch: Boolean,
     environment: EnvironmentInfo?,
     keepScreenAwake: Boolean,
+    splitLayoutMode: SplitLayoutMode,
     onKeepScreenAwakeChange: (Boolean) -> Unit,
+    onSplitLayoutModeChange: (SplitLayoutMode) -> Unit,
     onCompleteSetup: (startUrlA: String?, startUrlB: String?) -> Unit,
     onSkipOrDismiss: () -> Unit
 ) {
@@ -253,13 +258,14 @@ fun FirstTimeSetupScreen(
                     }
                 }
 
-                // Step 02: Unrestricted Background Battery
+                // Step 02: Unrestricted Background Battery (tailored to Samsung One UI, Xiaomi, OnePlus, Vivo, Honor, Pixel/AOSP)
+                val batteryGuidance = remember { PhoneSetupChecker.currentBatteryGuidance() }
                 SetupChecklistCard(
                     stepNumber = "02",
                     icon = Icons.Filled.BatteryChargingFull,
                     iconTint = AmberSignal,
                     title = stringResource(R.string.setup_step_battery_title),
-                    description = stringResource(R.string.setup_step_battery_desc),
+                    description = "${stringResource(R.string.setup_step_battery_desc)} ${batteryGuidance.primarySteps}",
                     statusText = stringResource(
                         if (readiness.batteryUnrestricted) R.string.setup_status_unrestricted
                         else R.string.setup_status_recommended
@@ -267,6 +273,23 @@ fun FirstTimeSetupScreen(
                     isReady = readiness.batteryUnrestricted,
                     testTag = "setup_card_battery"
                 ) {
+                    if (!batteryGuidance.extraTip.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = SurfaceContainerHigh,
+                            border = BorderStroke(1.dp, AmberSignal.copy(alpha = 0.28f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("setup_oem_battery_tip")
+                        ) {
+                            Text(
+                                text = "${batteryGuidance.oemLabel} tip: ${batteryGuidance.extraTip}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
                     OutlinedButton(
                         onClick = { PhoneSetupChecker.openBatterySettings(context) },
                         border = BorderStroke(
@@ -328,10 +351,77 @@ fun FirstTimeSetupScreen(
                     }
                 )
 
-                // Step 04: Starting AI Workspace Pair (first install only so revisiting never resets active tabs)
+                // Step 04: Dual Browser Layout (Side by Side default, Top to Bottom mobile option)
+                SetupChecklistCard(
+                    stepNumber = "04",
+                    icon = Icons.Filled.Splitscreen,
+                    iconTint = ElectricCobalt,
+                    title = stringResource(R.string.setup_step_layout_title),
+                    description = stringResource(R.string.setup_step_layout_desc),
+                    statusText = splitLayoutMode.label,
+                    isReady = true,
+                    testTag = "setup_card_split_layout"
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SplitLayoutMode.entries.forEach { mode ->
+                            val selected = splitLayoutMode == mode
+                            val isStacked = mode == SplitLayoutMode.STACKED
+                            val accent = if (isStacked) TealCyan else ElectricCobalt
+                            val hintText = stringResource(
+                                if (isStacked) R.string.setup_layout_top_to_bottom_hint
+                                else R.string.setup_layout_side_by_side_hint
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) accent.copy(alpha = 0.18f) else SurfaceContainer,
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) accent else OutlineDark.copy(alpha = 0.75f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onSplitLayoutModeChange(mode) }
+                                    .testTag("setup_layout_${mode.storageKey}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Splitscreen,
+                                        contentDescription = null,
+                                        tint = if (selected) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .rotate(if (isStacked) 0f else 90f)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = mode.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (selected) accent else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = hintText,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Step 05: Starting AI Workspace Pair (first install only so revisiting never resets active tabs)
                 if (isFirstLaunch) {
                     SetupChecklistCard(
-                        stepNumber = "04",
+                        stepNumber = "05",
                         icon = Icons.AutoMirrored.Filled.CompareArrows,
                         iconTint = ElectricCobalt,
                         title = stringResource(R.string.setup_step_pair_title),

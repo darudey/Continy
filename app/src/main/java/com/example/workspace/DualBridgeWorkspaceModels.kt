@@ -24,6 +24,24 @@ enum class QuickAiSite(val label: String, val url: String) {
     CLAUDE("Claude", "https://claude.ai/new")
 }
 
+enum class SplitLayoutMode(val storageKey: String, val label: String) {
+    SIDE_BY_SIDE("side_by_side", "Side by Side"),
+    STACKED("stacked", "Top to Bottom");
+
+    companion object {
+        fun fromStorageKey(raw: String?): SplitLayoutMode =
+            entries.firstOrNull { it.storageKey.equals(raw, ignoreCase = true) } ?: SIDE_BY_SIDE
+    }
+}
+
+/**
+ * Resolves whether dual panes stack Top-to-Bottom (true) or stay Side-by-Side (false).
+ * Defaults to Side-by-Side, with an explicit Top-to-Bottom option for mobile users.
+ */
+object SplitLayoutPolicy {
+    fun resolveStacked(mode: SplitLayoutMode): Boolean = mode == SplitLayoutMode.STACKED
+}
+
 data class TaskerLiveState(
     val activeTaskId: String? = null,
     val mode: TaskerMode = TaskerMode.AUTO_CONTINUE,
@@ -59,6 +77,7 @@ data class DualBridgeUiState(
     val domProbeA: DomProbeSnapshot = DomProbeSnapshot(ProfileId.PROFILE_A),
     val domProbeB: DomProbeSnapshot = DomProbeSnapshot(ProfileId.PROFILE_B),
     val splitRatio: Float = 0.5f,
+    val splitLayoutMode: SplitLayoutMode = SplitLayoutMode.SIDE_BY_SIDE,
     val savedUrlA: String? = null,
     val savedUrlB: String? = null,
     val prefsRestored: Boolean = false,
